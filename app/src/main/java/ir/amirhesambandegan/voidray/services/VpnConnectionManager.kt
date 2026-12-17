@@ -1,65 +1,28 @@
 package ir.amirhesambandegan.voidray.services
 
-import android.content.Context
-import android.content.Intent
-import androidx.core.content.ContextCompat
-import ir.amirhesambandegan.voidray.model.VpnConfig
-import ir.amirhesambandegan.voidray.state.VpnConnectionState
-import kotlinx.coroutines.flow.MutableStateFlow
+import ir.amirhesambandegan.voidray.core.common.AppResult
+import ir.amirhesambandegan.voidray.domain.model.VpnConnectionState
+import ir.amirhesambandegan.voidray.domain.model.VpnStatistics
+import ir.amirhesambandegan.voidray.domain.repository.VpnRepository
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Convenience coordinator for UI/ViewModels to observe live VPN state/stats and trigger actions.
+ */
 class VpnConnectionManager(
-    private val context: Context
+    private val vpnRepository: VpnRepository,
+    private val permissionManager: VpnPermissionManager,
 ) {
+    val state: StateFlow<VpnConnectionState> = vpnRepository.connectionState
+    val statistics: StateFlow<VpnStatistics> = vpnRepository.statistics
 
-    private val _state =
-        MutableStateFlow<VpnConnectionState>(
-            VpnConnectionState.Disconnected
-        )
+    fun prepareVpnIntent() = permissionManager.prepareVpnIntent()
 
-    val state: StateFlow<VpnConnectionState> =
-        _state.asStateFlow()
+    fun hasVpnPermission(): Boolean = permissionManager.hasVpnPermission()
 
-    fun connect(config: VpnConfig) {
+    suspend fun connect(profileId: String? = null): AppResult<Unit> = vpnRepository.connect(profileId)
 
-        _state.value = VpnConnectionState.Connecting
+    suspend fun disconnect(): AppResult<Unit> = vpnRepository.disconnect()
 
-        val intent = Intent(
-            context,
-            VoidRayVpnService::class.java
-        ).apply {
-            action = VoidRayVpnService.ACTION_CONNECT
-
-            putExtra(
-                VoidRayVpnService.EXTRA_CONFIG,
-                config.rawConfig
-            )
-
-            putExtra(
-                VoidRayVpnService.EXTRA_ENGINE,
-                config.engineType.name
-            )
-        }
-
-        ContextCompat.startForegroundService(
-            context,
-            intent
-        )
-    }
-
-    fun disconnect() {
-
-        _state.value =
-            VpnConnectionState.Disconnecting()
-
-        val intent = Intent(
-            context,
-            VoidRayVpnService::class.java
-        ).apply {
-            action = VoidRayVpnService.ACTION_DISCONNECT
-        }
-
-        context.startService(intent)
-    }
+    suspend fun reconnect(): AppResult<Unit> = vpnRepository.reconnect()
 }

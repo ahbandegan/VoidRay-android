@@ -17,11 +17,14 @@ material3AdaptiveNav3 = "1.4.0-alpha03"
 # Serialization
 kotlinxSerialization = "1.13.0"
 
-# Dependency Injection
+# Koin
 koin = "4.2.2"
 room3 = "3.0.3"
 
 nav3Core = "1.2.2"
+
+# Testing
+junit = "4.13.2"
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -64,3 +67,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 # Koin
 koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 koin-compose = { module = "io.insert-koin:koin-androidx-compose", version.ref = "koin" }
+
+# Testing
+junit = { module = "junit:junit", version.ref = "junit" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

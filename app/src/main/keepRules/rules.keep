@@ -1,12 +1,19 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# VoidRay R8 / ProGuard keep rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Go mobile bindings (libbox & libXray)
+-keep class go.** { *; }
+-keep class io.nekohasekai.libbox.** { *; }
+-keep class libXray.** { *; }
+-dontwarn go.**
+-dontwarn io.nekohasekai.libbox.**
+-dontwarn libXray.**
+
+# Native JNI callbacks from Go to Kotlin implementations
+-keep class ir.amirhesambandegan.voidray.engine.singbox.** { *; }
+-keep class ir.amirhesambandegan.voidray.engine.xray.** { *; }
+
+# Room 3 database & DAOs
+-keep class * extends androidx.room3.RoomDatabase
+-keep @androidx.room3.Entity class *
+-keep @androidx.room3.Dao interface *
+-keep @androidx.room3.Dao abstract class *

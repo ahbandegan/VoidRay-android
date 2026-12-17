@@ -18,14 +18,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val intent = vpnServiceController.prepare()
-
-        if (intent != null) {
-            vpnPermissionLauncher.launch(intent)
-        } else {
-            vpnServiceController.connect(config)
-        }
-
         setContent {
             VoidRayTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->

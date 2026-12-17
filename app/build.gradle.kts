@@ -107,4 +107,8 @@ dependencies {
         "xrayImplementation",
         files("libs/libXray.aar")
     )
+
+    // Unit testing
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
