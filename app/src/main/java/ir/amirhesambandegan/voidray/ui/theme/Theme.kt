@@ -1,58 +1,87 @@
 package ir.amirhesambandegan.voidray.ui.theme
 
-import android.app.Activity
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+private val StarRayDarkColorScheme = darkColorScheme(
+    primary = StarRayPrimary,
+    onPrimary = StarRayOnPrimary,
+    primaryContainer = StarRayPrimaryContainer,
+    onPrimaryContainer = StarRayOnPrimaryContainer,
+    secondary = StarRaySecondary,
+    onSecondary = StarRayOnSecondary,
+    secondaryContainer = StarRaySecondaryContainer,
+    onSecondaryContainer = StarRayOnSecondaryContainer,
+    tertiary = StarRaySuccess,
+    onTertiary = StarRayOnSuccess,
+    tertiaryContainer = StarRaySuccessContainer,
+    onTertiaryContainer = StarRayOnSuccessContainer,
+    background = StarRayBackground,
+    onBackground = StarRayOnBackground,
+    surface = StarRaySurface,
+    onSurface = StarRayOnSurface,
+    surfaceVariant = StarRaySurfaceContainer,
+    onSurfaceVariant = StarRayOnSurfaceVariant,
+    surfaceContainerLowest = StarRayBackground,
+    surfaceContainerLow = StarRaySurface,
+    surfaceContainer = StarRaySurfaceContainer,
+    surfaceContainerHigh = StarRaySurfaceContainerHigh,
+    surfaceContainerHighest = StarRaySurfaceContainerHigh,
+    outline = StarRayOutline,
+    outlineVariant = StarRayOutlineVariant,
+    error = StarRayError,
+    onError = StarRayOnError,
+    errorContainer = StarRayErrorContainer,
+    onErrorContainer = StarRayOnErrorContainer,
 )
 
 @Composable
 fun VoidRayTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+    CompositionLocalProvider(
+        LocalVoidRayExtendedColors provides VoidRayExtendedColors(),
+        LocalVoidRayMonoTypography provides VoidRayMonoTypography(),
+        LocalVoidRaySpacing provides VoidRaySpacing(),
+        LocalVoidRayShapes provides VoidRayShapes(),
+    ) {
+        MaterialTheme(
+            colorScheme = StarRayDarkColorScheme,
+            typography = VoidRayTypography,
+            shapes = VoidRayMaterialShapes,
+            content = content,
+        )
     }
+}
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+/**
+ * Ergonomic accessors for StarRay Dark System design tokens inside any Composable:
+ * - `VoidRayTheme.colors` -> success, warning, accentGradient
+ * - `VoidRayTheme.mono` -> monoLg, monoMd, monoSm (tabular-nums)
+ * - `VoidRayTheme.spacing` -> gutterXs..gutterXl, section, pageMargin
+ * - `VoidRayTheme.shapes` -> sm, default, md, lg, xl, pill
+ */
+object VoidRayTheme {
+    val colors: VoidRayExtendedColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalVoidRayExtendedColors.current
+
+    val mono: VoidRayMonoTypography
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalVoidRayMonoTypography.current
+
+    val spacing: VoidRaySpacing
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalVoidRaySpacing.current
+
+    val shapes: VoidRayShapes
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalVoidRayShapes.current
 }

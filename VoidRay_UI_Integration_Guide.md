@@ -400,7 +400,49 @@ when (val res = connectVpn()) {
 
 ---
 
-## 10. دستورات بیلد و تست دو Flavor
+## 10. استفاده از سیستم طراحی StarRay Dark System و Navigation 3
+
+### توکن‌های دیزاین سیستم (`VoidRayTheme`)
+
+پالت کامل، فونت‌های آفلاین (`Afacad Flux`، `Instrument Sans`، `Spline Sans Mono` با `tnum`)، شکل‌ها، فاصله‌گذاری و انیمیشن‌ها در `ui/theme/` ست شده‌اند:
+
+```kotlin
+// رنگ‌های Material 3 (پس‌زمینه #090D16، کارت #111827، کانتینر #161F30، Primary #06D6F0)
+MaterialTheme.colorScheme.background
+MaterialTheme.colorScheme.surface
+MaterialTheme.colorScheme.surfaceContainer
+MaterialTheme.colorScheme.surfaceContainerHigh
+MaterialTheme.colorScheme.outlineVariant // برای Border 1dp ظریف کارت‌ها (#1E293B)
+
+// رنگ‌های معنایی اختصاصی + گرادیانت برند
+VoidRayTheme.colors.success
+VoidRayTheme.colors.successContainer
+VoidRayTheme.colors.warning
+VoidRayTheme.colors.accentGradient // گرادیانت #06D6F0 -> #2563EB
+
+// فونت Tabular Monospace برای سرعت، پینگ و تایمر بدون لرزش چیدمان
+Text("48.2 MB/s", style = VoidRayTheme.mono.monoLg)
+Text("24 ms", style = VoidRayTheme.mono.monoMd)
+
+// فاصله‌گذاری و شکل‌ها
+Modifier.padding(VoidRayTheme.spacing.pageMargin) // 16.dp
+Modifier.clip(VoidRayTheme.shapes.md)             // 16.dp (کارت استاندارد)
+Modifier.clip(VoidRayTheme.shapes.xl)             // 24.dp (کارت Hero)
+Modifier.clip(VoidRayTheme.shapes.pill)           // قرصی کامل
+```
+
+### ناوبری Navigation 3 (`Home`, `Profiles`, `Settings`)
+
+سه صفحه اصلی در مسیر `ui/screens/` قرار دارند و مستقیم به [VoidRayNavHost.kt](app/src/main/java/ir/amirhesambandegan/voidray/navigation/VoidRayNavHost.kt) وصل شده‌اند:
+- [HomeScreen.kt](app/src/main/java/ir/amirhesambandegan/voidray/ui/screens/HomeScreen.kt)
+- [ProfilesScreen.kt](app/src/main/java/ir/amirhesambandegan/voidray/ui/screens/ProfilesScreen.kt)
+- [SettingsScreen.kt](app/src/main/java/ir/amirhesambandegan/voidray/ui/screens/SettingsScreen.kt)
+
+کافی است UI خودت را داخل همین ۳ فایل بنویسی؛ انیمیشن جهت‌دار جابه‌جایی تب‌ها (`220ms` enter / `150ms` exit)، حفظ state صفحات، اسکوپ `ViewModel` در Navigation 3 و رفتار دکمه Back همه‌چیز آماده است. اگر صفحه فرعی جدیدی (مثل `SplitTunneling` یا `Logs`) خواستی اضافه کنی، یک `@Serializable data object` جدید داخل `VoidRayRoute` در [Routes.kt](app/src/main/java/ir/amirhesambandegan/voidray/navigation/Routes.kt) اضافه کن، در `entryProvider` داخل `VoidRayNavHost` ثبت کن و با `navigator.navigateTo(...)` بازش کن (نوار پایین خودکار مخفی می‌شود).
+
+---
+
+## 11. دستورات بیلد و تست دو Flavor
 
 ```powershell
 # ساخت نسخه sing-box (با libbox 1.14.0)
