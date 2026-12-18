@@ -3,10 +3,15 @@ package ir.amirhesambandegan.voidray.widget
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
@@ -19,17 +24,19 @@ import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.state.GlanceStateDefinition
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -41,6 +48,7 @@ import ir.amirhesambandegan.voidray.domain.model.VpnConnectionState
 import ir.amirhesambandegan.voidray.domain.model.VpnStatistics
 import ir.amirhesambandegan.voidray.domain.repository.ProfileRepository
 import ir.amirhesambandegan.voidray.services.VpnStateHolder
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.core.context.GlobalContext
 
 /**
@@ -54,41 +62,60 @@ internal data class VoidRayWidgetSnapshot(
 
 /**
  * Jetpack Glance home-screen widget styled in VoidRay's StarRay Dark System.
- * Supports responsive sizing from compact 2x1 to full 4x2 cards with one-tap VPN toggle.
+ *
+ * Observes live Koin [VpnStateHolder] & [ProfileRepository] flows INSIDE [provideContent] AND
+ * reads [PreferencesGlanceStateDefinition] state updated by [ir.amirhesambandegan.voidray.services.VoidRaySystemUiSync]
+ * so both active Glance sessions and cold widget refreshes recompose immediately on every connect/disconnect.
  */
 class VoidRayGlanceWidget : GlanceAppWidget() {
+
+    override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(COMPACT_SIZE, WIDE_SIZE, FULL_SIZE),
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = loadSnapshot()
-        provideContent {
-            VoidRayWidgetContent(
-                context = context,
-                snapshot = snapshot,
-            )
-        }
-    }
-
-    private suspend fun loadSnapshot(): VoidRayWidgetSnapshot {
         val koin = GlobalContext.getOrNull()
         val stateHolder = runCatching { koin?.get<VpnStateHolder>() }.getOrNull()
         val profileRepo = runCatching { koin?.get<ProfileRepository>() }.getOrNull()
 
-        val state = stateHolder?.connectionState?.value ?: VpnConnectionState.Disconnected
-        val stats = stateHolder?.statistics?.value ?: VpnStatistics()
-        val selectedProfile = runCatching { profileRepo?.getSelectedProfile() }.getOrNull()
+        val initialProfile = runCatching { profileRepo?.getSelectedProfile() }.getOrNull()
+        val connectionFlow = stateHolder?.connectionState
+            ?: MutableStateFlow<VpnConnectionState>(VpnConnectionState.Disconnected)
+        val statisticsFlow = stateHolder?.statistics
+            ?: MutableStateFlow(VpnStatistics())
+        val selectedProfileFlow = profileRepo?.observeSelectedProfile()
+            ?: MutableStateFlow(initialProfile)
 
-        return VoidRayWidgetSnapshot(
-            connectionState = state,
-            selectedProfile = selectedProfile,
-            statistics = stats,
-        )
+        provideContent {
+            // Reading Glance Preferences forces guaranteed recomposition whenever updateAppWidgetState runs
+            val prefs = currentState<Preferences>()
+            @Suppress("UNUSED_VARIABLE")
+            val revision = prefs[KEY_REVISION] ?: 0L
+
+            // Collecting live StateFlows inside provideContent makes active sessions react instantaneously
+            val liveState by connectionFlow.collectAsState()
+            val liveStats by statisticsFlow.collectAsState()
+            val liveProfile by selectedProfileFlow.collectAsState(initial = initialProfile)
+
+            VoidRayWidgetContent(
+                context = context,
+                snapshot = VoidRayWidgetSnapshot(
+                    connectionState = liveState,
+                    selectedProfile = liveProfile,
+                    statistics = liveStats,
+                ),
+            )
+        }
     }
 
     companion object {
+        val KEY_STATUS = stringPreferencesKey("voidray_widget_status")
+        val KEY_SERVER_NAME = stringPreferencesKey("voidray_widget_server_name")
+        val KEY_SUBTITLE = stringPreferencesKey("voidray_widget_subtitle")
+        val KEY_REVISION = longPreferencesKey("voidray_widget_revision")
+
         private val COMPACT_SIZE = DpSize(140.dp, 64.dp)
         private val WIDE_SIZE = DpSize(240.dp, 72.dp)
         private val FULL_SIZE = DpSize(260.dp, 118.dp)

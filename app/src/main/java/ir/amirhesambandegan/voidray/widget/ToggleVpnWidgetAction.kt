@@ -41,7 +41,8 @@ class ToggleVpnWidgetAction : ActionCallback {
         if (currentState.isActive) {
             VoidRayLogger.i(TAG, "Widget toggle -> disconnect")
             vpnRepository.disconnect()
-            VoidRaySystemUiSync.refreshAll(context)
+            VoidRaySystemUiSync.requestTileRefresh(context)
+            VoidRaySystemUiSync.refreshWidgetNow(context)
             return
         }
 
@@ -54,7 +55,8 @@ class ToggleVpnWidgetAction : ActionCallback {
 
         VoidRayLogger.i(TAG, "Widget toggle -> connect (${selectedProfile.name})")
         vpnRepository.connect(selectedProfile.id)
-        VoidRaySystemUiSync.refreshAll(context)
+        VoidRaySystemUiSync.requestTileRefresh(context)
+        VoidRaySystemUiSync.refreshWidgetNow(context)
     }
 
     private fun launchMainActivity(context: Context, autoConnect: Boolean) {
