@@ -22,6 +22,7 @@ koin = "4.2.2"
 room3 = "3.0.3"
 
 nav3Core = "1.2.2"
+glance = "1.2.0"
 
 # Testing
 junit = "4.13.2"
@@ -67,6 +68,10 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 # Koin
 koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 koin-compose = { module = "io.insert-koin:koin-androidx-compose", version.ref = "koin" }
+
+# Glance Home Screen Widgets
+androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
+androidx-glance-material3 = { module = "androidx.glance:glance-material3", version.ref = "glance" }
 
 # Testing
 junit = { module = "junit:junit", version.ref = "junit" }

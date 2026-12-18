@@ -44,6 +44,10 @@
     public static ** valueOf(java.lang.String);
 }
 
+# Jetpack Glance Widget & Quick Settings TileService
+-keep class ir.amirhesambandegan.voidray.widget.** { *; }
+-keep class ir.amirhesambandegan.voidray.services.VoidRayTileService { *; }
+
 # Preserve line numbers for readable crash diagnostics
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

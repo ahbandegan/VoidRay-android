@@ -57,6 +57,7 @@ class VoidRayVpnService : VpnService(), VpnPlatformBridge {
         const val ACTION_DISCONNECT = "ir.amirhesambandegan.voidray.DISCONNECT"
 
         const val EXTRA_PROFILE_ID = "vpn_profile_id"
+        private const val WIDGET_STATS_UPDATE_INTERVAL_MS = 5_000L
     }
 
     private val profileRepository: ProfileRepository by inject()
@@ -463,6 +464,7 @@ class VoidRayVpnService : VpnService(), VpnPlatformBridge {
         statsCollectorJob?.cancel()
         statsCollectorJob = serviceScope.launch {
             var lastNotificationUpdate = 0L
+            var lastWidgetUpdate = 0L
             engine.statistics.collectLatest { stats ->
                 stateHolder.updateStatistics(stats)
                 val now = System.currentTimeMillis()
@@ -474,6 +476,10 @@ class VoidRayVpnService : VpnService(), VpnPlatformBridge {
                         connected = true,
                         stats = stats,
                     )
+                }
+                if (now - lastWidgetUpdate >= WIDGET_STATS_UPDATE_INTERVAL_MS) {
+                    lastWidgetUpdate = now
+                    VoidRaySystemUiSync.refreshWidget(applicationContext)
                 }
             }
         }
