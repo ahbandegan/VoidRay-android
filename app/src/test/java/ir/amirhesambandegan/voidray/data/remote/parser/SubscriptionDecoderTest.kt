@@ -78,4 +78,26 @@ class SubscriptionDecoderTest {
         assertEquals("xr.example.com", profile.serverAddress)
         assertEquals(8443, profile.serverPort)
     }
+
+    @Test
+    fun `split multi-outbound sing-box JSON into individual profiles`() {
+        val rawJson = """
+            {
+              "route": { "final": "proxy" },
+              "outbounds": [
+                { "type": "selector", "tag": "proxy", "outbounds": ["DE-1", "TR-1"] },
+                { "type": "direct", "tag": "direct" },
+                { "type": "vless", "tag": "DE-1", "server": "de.example.com", "server_port": 443, "uuid": "abc" },
+                { "type": "vmess", "tag": "TR-1", "server": "tr.example.com", "server_port": 8443, "uuid": "def" }
+              ]
+            }
+        """.trimIndent()
+
+        val res = decoder.decode(rawJson, VpnEngineType.SING_BOX, subscriptionId = "sub-2") as AppResult.Success
+        assertEquals(2, res.value.profiles.size)
+        assertEquals("DE-1", res.value.profiles[0].name)
+        assertEquals(ProxyProtocol.VLESS, res.value.profiles[0].protocol)
+        assertEquals("TR-1", res.value.profiles[1].name)
+        assertEquals(ProxyProtocol.VMESS, res.value.profiles[1].protocol)
+    }
 }

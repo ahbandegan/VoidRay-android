@@ -42,12 +42,13 @@ class SubscriptionFetcher {
             var connection: HttpURLConnection? = null
             try {
                 val url = URL(trimmedUrl)
+                val cleanVersion = BuildConfig.VERSION_NAME.substringBefore('-').ifBlank { "1.0" }
                 connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = Constants.DEFAULT_SUBSCRIPTION_TIMEOUT_MS
                     readTimeout = Constants.DEFAULT_SUBSCRIPTION_TIMEOUT_MS
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "VoidRay/${BuildConfig.VERSION_NAME} (Android)")
+                    setRequestProperty("User-Agent", "VoidRay/$cleanVersion (Android)")
                     setRequestProperty("Accept", "*/*")
                 }
 

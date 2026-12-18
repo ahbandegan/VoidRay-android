@@ -130,6 +130,19 @@ class SubscriptionDecoder(
             }
 
         val detectedEngine = detectJsonEngineType(root) ?: defaultEngine
+        if (detectedEngine == VpnEngineType.SING_BOX) {
+            val splitProfiles = splitMultiOutboundSingBoxJson(root, subscriptionId)
+            if (splitProfiles.size > 1) {
+                return AppResult.Success(
+                    DecodedProfilesBatch(
+                        profiles = splitProfiles,
+                        skippedCount = 0,
+                        warnings = emptyList(),
+                    ),
+                )
+            }
+        }
+
         val protocol = when (detectedEngine) {
             VpnEngineType.SING_BOX -> ProxyProtocol.RAW_SINGBOX
             VpnEngineType.XRAY -> ProxyProtocol.RAW_XRAY
@@ -158,6 +171,78 @@ class SubscriptionDecoder(
                 warnings = emptyList(),
             ),
         )
+    }
+
+    private fun splitMultiOutboundSingBoxJson(
+        root: JsonObject,
+        subscriptionId: String?,
+    ): List<ServerProfile> {
+        val outbounds = root["outbounds"] as? JsonArray ?: return emptyList()
+        val nonProxyTypes = setOf("direct", "block", "freedom", "blackhole", "dns", "selector", "urltest")
+        val proxyOutbounds = outbounds.mapNotNull { it as? JsonObject }.filter { obj ->
+            val type = obj["type"]?.jsonPrimitive?.contentOrNull?.lowercase()
+            !type.isNullOrBlank() && type !in nonProxyTypes && !obj["server"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        }
+        if (proxyOutbounds.size <= 1) return emptyList()
+
+        val baseUtilityOutbounds = outbounds.mapNotNull { it as? JsonObject }.filter { obj ->
+            val type = obj["type"]?.jsonPrimitive?.contentOrNull?.lowercase()
+            type in setOf("direct", "block", "dns")
+        }
+
+        return proxyOutbounds.mapIndexed { index, outbound ->
+            val type = outbound["type"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+            val tag = outbound["tag"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val server = outbound["server"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val port = outbound["server_port"]?.jsonPrimitive?.intOrNull ?: 0
+
+            val normalizedOutbound = JsonObject(
+                outbound.toMutableMap().apply {
+                    put("tag", kotlinx.serialization.json.JsonPrimitive("proxy"))
+                },
+            )
+            val perNodeOutbounds = JsonArray(listOf(normalizedOutbound) + baseUtilityOutbounds)
+            val perNodeRoot = JsonObject(
+                root.toMutableMap().apply {
+                    put("outbounds", perNodeOutbounds)
+                    val route = root["route"] as? JsonObject
+                    if (route != null) {
+                        put(
+                            "route",
+                            JsonObject(
+                                route.toMutableMap().apply {
+                                    put("final", kotlinx.serialization.json.JsonPrimitive("proxy"))
+                                },
+                            ),
+                        )
+                    }
+                },
+            )
+
+            ServerProfile(
+                name = tag.ifBlank { "$server:$port".ifBlank { "Server ${index + 1}" } },
+                protocol = mapSingBoxOutboundProtocol(type),
+                serverAddress = server,
+                serverPort = port,
+                engineType = VpnEngineType.SING_BOX,
+                rawUri = null,
+                rawConfig = json.encodeToString(JsonObject.serializer(), perNodeRoot),
+                subscriptionId = subscriptionId,
+            )
+        }
+    }
+
+    private fun mapSingBoxOutboundProtocol(type: String): ProxyProtocol = when (type) {
+        "vless" -> ProxyProtocol.VLESS
+        "vmess" -> ProxyProtocol.VMESS
+        "trojan" -> ProxyProtocol.TROJAN
+        "shadowsocks" -> ProxyProtocol.SHADOWSOCKS
+        "hysteria2" -> ProxyProtocol.HYSTERIA2
+        "tuic" -> ProxyProtocol.TUIC
+        "wireguard" -> ProxyProtocol.WIREGUARD
+        "socks" -> ProxyProtocol.SOCKS
+        "http" -> ProxyProtocol.HTTP
+        else -> ProxyProtocol.RAW_SINGBOX
     }
 
     fun detectJsonEngineType(root: JsonObject): VpnEngineType? {

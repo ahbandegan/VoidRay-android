@@ -355,6 +355,8 @@ class ShareLinkParser(
         val privateKey = urlDecode(parts.userInfo.orEmpty())
         val params = parts.queryParams
         val publicKey = params["publickey"] ?: params["public_key"] ?: params["peerPublicKey"]
+        val presharedKey = (params["presharedkey"] ?: params["pre_shared_key"] ?: params["psk"])
+            ?.takeIf { it.isNotBlank() }
         if (privateKey.isBlank() || publicKey.isNullOrBlank()) {
             return AppResult.Failure(AppError.Parse("WireGuard URI missing private/public key"))
         }
@@ -369,6 +371,7 @@ class ShareLinkParser(
                 port = parts.port,
                 wireguardPrivateKey = privateKey,
                 wireguardPublicKey = publicKey,
+                wireguardPresharedKey = presharedKey,
                 wireguardLocalAddress = addresses,
                 wireguardReserved = reserved,
                 originalUri = rawUri,

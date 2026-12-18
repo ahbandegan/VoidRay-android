@@ -84,6 +84,7 @@ data class ProxyOutbound(
     val pluginOpts: String? = null,
     val wireguardPrivateKey: String? = null,
     val wireguardPublicKey: String? = null,
+    val wireguardPresharedKey: String? = null,
     val wireguardLocalAddress: List<String> = emptyList(),
     val wireguardReserved: List<Int> = emptyList(),
     val originalUri: String? = null,

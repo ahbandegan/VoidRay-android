@@ -108,8 +108,10 @@ class ProfileRepositoryImpl(
 
         return runAppCatching({ AppError.Storage("Failed to persist imported profiles", it) }) {
             val hadSelection = dao.getSelected() != null
+            val preferredIdx = batch.profiles.indexOfFirst { !isLikelyInfoBannerProfile(it) }
+                .takeIf { it >= 0 } ?: 0
             val prepared = batch.profiles.mapIndexed { index, profile ->
-                profile.copy(isSelected = !hadSelection && index == 0)
+                profile.copy(isSelected = !hadSelection && index == preferredIdx)
             }
             val entities = prepared.map { profile ->
                 mapper.toEntity(profile).getOrNull()
@@ -141,7 +143,9 @@ class ProfileRepositoryImpl(
         }
 
         val finalProfiles = if (!matchedSelection && prevSelected == null && prepared.isNotEmpty()) {
-            prepared.mapIndexed { idx, p -> p.copy(isSelected = idx == 0) }
+            val preferredIdx = prepared.indexOfFirst { !isLikelyInfoBannerProfile(it) }
+                .takeIf { it >= 0 } ?: 0
+            prepared.mapIndexed { idx, p -> p.copy(isSelected = idx == preferredIdx) }
         } else {
             prepared
         }
@@ -153,7 +157,12 @@ class ProfileRepositoryImpl(
         dao.replaceSubscriptionProfiles(subscriptionId, entities)
 
         if (dao.getSelected() == null) {
-            dao.getAll().firstOrNull()?.let { dao.selectProfileTransaction(it.id) }
+            val all = dao.getAll()
+            val preferred = all.firstOrNull { entity ->
+                val domain = mapper.toDomain(entity)
+                domain != null && !isLikelyInfoBannerProfile(domain)
+            } ?: all.firstOrNull()
+            preferred?.let { dao.selectProfileTransaction(it.id) }
         }
         entities.size
     }
@@ -169,4 +178,9 @@ class ProfileRepositoryImpl(
         runAppCatching({ AppError.Storage("Failed to clear profiles", it) }) {
             dao.clearAll()
         }
+
+    private fun isLikelyInfoBannerProfile(profile: ServerProfile): Boolean {
+        val host = profile.serverAddress.trim()
+        return host in setOf("1.1.1.1", "127.0.0.1", "0.0.0.0", "localhost") || profile.serverPort <= 0
+    }
 }
