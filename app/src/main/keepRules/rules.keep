@@ -11,9 +11,39 @@
 # Native JNI callbacks from Go to Kotlin implementations
 -keep class ir.amirhesambandegan.voidray.engine.singbox.** { *; }
 -keep class ir.amirhesambandegan.voidray.engine.xray.** { *; }
+-keep class ir.amirhesambandegan.voidray.engine.api.** { *; }
 
-# Room 3 database & DAOs
--keep class * extends androidx.room3.RoomDatabase
--keep @androidx.room3.Entity class *
--keep @androidx.room3.Dao interface *
--keep @androidx.room3.Dao abstract class *
+# Room 3 database, DAOs, and entities
+-keep class * extends androidx.room3.RoomDatabase { *; }
+-keep @androidx.room3.Entity class * { *; }
+-keep @androidx.room3.Dao interface * { *; }
+-keep @androidx.room3.Dao abstract class * { *; }
+-keep class ir.amirhesambandegan.voidray.data.local.database.** { *; }
+
+# Kotlinx Serialization & Navigation 3 serializable routes
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class ir.amirhesambandegan.voidray.**$$serializer { *; }
+-keepclassmembers class ir.amirhesambandegan.voidray.** {
+    *** Companion;
+}
+-keepclasseswithmembers class ir.amirhesambandegan.voidray.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class ir.amirhesambandegan.voidray.navigation.VoidRayRoute** { *; }
+
+# Keep enums used in persistence / navigation / domain models
+-keepclassmembers enum ir.amirhesambandegan.voidray.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Preserve line numbers for readable crash diagnostics
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
