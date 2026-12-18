@@ -16,6 +16,7 @@ import ir.amirhesambandegan.voidray.domain.usecase.ReconnectVpnUseCase
 import ir.amirhesambandegan.voidray.domain.usecase.SelectProfileUseCase
 import ir.amirhesambandegan.voidray.domain.usecase.TestProfileLatencyUseCase
 import ir.amirhesambandegan.voidray.domain.usecase.ToggleVpnUseCase
+import ir.amirhesambandegan.voidray.domain.usecase.UpdateProfileUseCase
 import org.koin.dsl.module
 
 val useCaseModule = module {
@@ -32,6 +33,7 @@ val useCaseModule = module {
     factory { ImportProfileUseCase(get()) }
     factory { DeleteProfileUseCase(get(), get()) }
     factory { ExportProfileUseCase(get()) }
+    factory { UpdateProfileUseCase(get()) }
     factory { TestProfileLatencyUseCase(get()) }
     factory { ManageSubscriptionUseCase(get()) }
     factory { ManageSettingsUseCase(get()) }
@@ -44,4 +46,5 @@ val allVoidRayModules = listOf(
     repositoryModule,
     serviceModule,
     useCaseModule,
+    viewModelModule
 )

@@ -76,6 +76,13 @@ class ExportProfileUseCase(
         profileRepository.exportProfile(profileId)
 }
 
+class UpdateProfileUseCase(
+    private val profileRepository: ProfileRepository,
+) {
+    suspend operator fun invoke(profile: ServerProfile): AppResult<ServerProfile> =
+        profileRepository.updateProfile(profile)
+}
+
 class TestProfileLatencyUseCase(
     private val vpnRepository: VpnRepository,
 ) {
