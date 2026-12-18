@@ -294,8 +294,8 @@ fun latencyColor(latencyMs: Long?): Color {
     return when {
         latencyMs == null -> MaterialTheme.colorScheme.onSurfaceVariant
         latencyMs < 0L -> MaterialTheme.colorScheme.error
-        latencyMs < 500L -> VoidRayTheme.colors.success
-        latencyMs <= 1_100L -> VoidRayTheme.colors.warning
+        latencyMs < 300L -> VoidRayTheme.colors.success
+        latencyMs <= 700L -> VoidRayTheme.colors.warning
         else -> MaterialTheme.colorScheme.error
     }
 }
@@ -305,9 +305,9 @@ fun LatencyPill(
     latencyMs: Long?,
     modifier: Modifier = Modifier,
 ) {
-    val isGood = latencyMs != null && latencyMs in 0L..499L
-    val isWarn = latencyMs != null && latencyMs in 500L..1_100L
-    val isBad = latencyMs != null && (latencyMs < 0L || latencyMs > 1_100L)
+    val isGood = latencyMs != null && latencyMs in 0L..299L
+    val isWarn = latencyMs != null && latencyMs in 300L..700L
+    val isBad = latencyMs != null && (latencyMs < 0L || latencyMs > 700L)
 
     val bg = when {
         isGood -> VoidRayTheme.colors.successContainer

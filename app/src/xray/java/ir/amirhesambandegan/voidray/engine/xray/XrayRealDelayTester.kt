@@ -70,21 +70,25 @@ class XrayRealDelayTester(
             val effectiveUrl = testUrl.trim().ifBlank { DEFAULT_PING_URL }
 
             // libXray.pingBatch enforces a strict maximum of 5 configs per invocation.
+            // warm = true runs 2 consecutive HEAD requests over the same keep-alive tunnel and
+            // reports the 2nd request's RTT, eliminating cold TCP/proxy/TLS handshake inflation.
             for (batch in validEntries.chunked(MAX_BATCH_SIZE)) {
+                val fallbackForCold = mutableListOf<Pair<ServerProfile, XrayPingBatchItem>>()
                 when (
                     val batchRes = bridge.pingBatch(
                         items = batch.map { it.second },
                         url = effectiveUrl,
                         timeoutSeconds = timeoutSec,
-                        warm = false,
+                        warm = true,
                     )
                 ) {
                     is AppResult.Success -> {
                         val items = batchRes.value
-                        batch.forEachIndexed { idx, (profile, _) ->
+                        batch.forEachIndexed { idx, entry ->
+                            val (profile, _) = entry
                             val item = items.getOrNull(idx)
                             if (item != null && item.success && item.delayMs > 0L) {
-                                VoidRayLogger.i(TAG, "Real ping '${profile.name}': ${item.delayMs}ms")
+                                VoidRayLogger.i(TAG, "Real ping '${profile.name}': ${item.delayMs}ms (warm)")
                                 resultsById[profile.id] = PingResult(
                                     profileId = profile.id,
                                     latencyMs = item.delayMs,
@@ -92,13 +96,19 @@ class XrayRealDelayTester(
                                 )
                             } else {
                                 val err = item?.error ?: "Timeout"
-                                VoidRayLogger.w(TAG, "Real ping '${profile.name}' failed: $err")
-                                resultsById[profile.id] = PingResult(
-                                    profileId = profile.id,
-                                    latencyMs = -1L,
-                                    isReachable = false,
-                                    errorMessage = err,
-                                )
+                                if (err.contains("keep-alive", ignoreCase = true) ||
+                                    err.contains("reused", ignoreCase = true)
+                                ) {
+                                    fallbackForCold.add(entry)
+                                } else {
+                                    VoidRayLogger.w(TAG, "Real ping '${profile.name}' failed: $err")
+                                    resultsById[profile.id] = PingResult(
+                                        profileId = profile.id,
+                                        latencyMs = -1L,
+                                        isReachable = false,
+                                        errorMessage = err,
+                                    )
+                                }
                             }
                         }
                     }
@@ -112,6 +122,37 @@ class XrayRealDelayTester(
                                 isReachable = false,
                                 errorMessage = batchRes.error.message,
                             )
+                        }
+                    }
+                }
+
+                // If a custom ping URL did not support keep-alive, fall back to a cold probe.
+                if (fallbackForCold.isNotEmpty()) {
+                    when (
+                        val coldRes = bridge.pingBatch(
+                            items = fallbackForCold.map { it.second },
+                            url = effectiveUrl,
+                            timeoutSeconds = timeoutSec,
+                            warm = false,
+                        )
+                    ) {
+                        is AppResult.Success -> {
+                            fallbackForCold.forEachIndexed { idx, (profile, _) ->
+                                val item = coldRes.value.getOrNull(idx)
+                                if (item != null && item.success && item.delayMs > 0L) {
+                                    VoidRayLogger.i(TAG, "Real ping '${profile.name}': ${item.delayMs}ms (cold fallback)")
+                                    resultsById[profile.id] = PingResult(profile.id, item.delayMs, true)
+                                } else {
+                                    val err = item?.error ?: "Timeout"
+                                    resultsById[profile.id] = PingResult(profile.id, -1L, false, err)
+                                }
+                            }
+                        }
+
+                        is AppResult.Failure -> {
+                            for ((profile, _) in fallbackForCold) {
+                                resultsById[profile.id] = PingResult(profile.id, -1L, false, coldRes.error.message)
+                            }
                         }
                     }
                 }

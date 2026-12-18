@@ -26,12 +26,15 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.net.HttpURLConnection
+import java.io.BufferedInputStream
+import java.io.InputStream
 import java.net.InetSocketAddress
-import java.net.Proxy
 import java.net.ServerSocket
-import java.net.URL
+import java.net.Socket
+import java.net.URI
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Measures true end-to-end proxy latency (real HTTP 204 round-trip through the actual proxy protocol)
@@ -187,43 +190,124 @@ class SingBoxRealDelayTester(
         }
     }
 
+    /**
+     * Measures accurate 1-RTT proxy delay (matching XTLS/libXray's `warm=true` & v2rayNG real-delay
+     * semantics):
+     * 1. Opens a tunnel through the local sing-box `mixed` inbound via HTTP `CONNECT` (+ TLS with SNI).
+     * 2. Sends warmup `HEAD /generate_204` (`Connection: keep-alive`) to establish the proxy & TLS session
+     *    and verify genuine end-to-end reachability (rejecting fake/blocked nodes).
+     * 3. Sends a second `HEAD` over the exact same keep-alive socket and times ONLY that round-trip,
+     *    eliminating 4-5x cold TCP/proxy/TLS handshake inflation.
+     */
     private fun measureThroughLocalProxy(
         profile: ServerProfile,
         localPort: Int,
         testUrl: String,
         timeoutMs: Int,
     ): PingResult {
-        var connection: HttpURLConnection? = null
-        val startNanos = System.nanoTime()
+        var tunnelSocket: Socket? = null
+        var activeSocket: Socket? = null
         return try {
-            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", localPort))
-            connection = (URL(testUrl).openConnection(proxy) as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                instanceFollowRedirects = false
-                useCaches = false
-                setRequestProperty("Connection", "close")
-                setRequestProperty("User-Agent", "Mozilla/5.0")
+            val uri = URI(testUrl)
+            val isHttps = uri.scheme.equals("https", ignoreCase = true)
+            val host = uri.host?.takeIf { it.isNotBlank() }
+                ?: return PingResult(profile.id, -1L, false, "Invalid ping URL")
+            val port = if (uri.port > 0) uri.port else if (isHttps) 443 else 80
+            val path = buildString {
+                append(uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
+                if (!uri.rawQuery.isNullOrEmpty()) {
+                    append('?').append(uri.rawQuery)
+                }
             }
-            val statusCode = connection.responseCode
-            val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
-            if (statusCode in 200..399) {
-                VoidRayLogger.i(TAG, "Real ping '${profile.name}': ${elapsedMs}ms (HTTP $statusCode)")
-                PingResult(
-                    profileId = profile.id,
-                    latencyMs = elapsedMs,
-                    isReachable = true,
-                )
+            val hostHeader = if ((isHttps && port == 443) || (!isHttps && port == 80)) host else "$host:$port"
+
+            val rawSocket = Socket().apply {
+                tcpNoDelay = true
+                soTimeout = timeoutMs
+                connect(InetSocketAddress("127.0.0.1", localPort), timeoutMs)
+            }
+            tunnelSocket = rawSocket
+
+            // Step 1: Establish proxy tunnel to target host:port via sing-box mixed HTTP CONNECT
+            val connectReq = "CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n\r\n"
+            rawSocket.getOutputStream().write(connectReq.toByteArray(Charsets.US_ASCII))
+            rawSocket.getOutputStream().flush()
+
+            val rawIn = BufferedInputStream(rawSocket.getInputStream())
+            val connectResp = readHttpResponseHeaders(rawIn)
+            if (connectResp.statusCode !in 200..299) {
+                return PingResult(profile.id, -1L, false, "Proxy CONNECT HTTP ${connectResp.statusCode}")
+            }
+
+            // Step 2: Upgrade tunnel to TLS with proper SNI for HTTPS endpoints
+            val ioSocket: Socket = if (isHttps) {
+                val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(rawSocket, host, port, true) as SSLSocket
+                ssl.soTimeout = timeoutMs
+                ssl.tcpNoDelay = true
+                runCatching {
+                    val params = ssl.sslParameters
+                    params.serverNames = listOf(SNIHostName(host))
+                    ssl.sslParameters = params
+                }.onFailure { VoidRayLogger.w(TAG, "SNI setup warning for $host", it) }
+                ssl.startHandshake()
+                ssl
             } else {
-                VoidRayLogger.w(TAG, "Real ping '${profile.name}': HTTP $statusCode")
-                PingResult(
-                    profileId = profile.id,
-                    latencyMs = -1L,
-                    isReachable = false,
-                    errorMessage = "HTTP $statusCode",
-                )
+                rawSocket
             }
+            activeSocket = ioSocket
+
+            val input = if (ioSocket === rawSocket) rawIn else BufferedInputStream(ioSocket.getInputStream())
+            val output = ioSocket.getOutputStream()
+
+            // Step 3: Warmup HEAD request over the tunnel (verifies real connectivity & warms TLS/proxy)
+            val warmUpStartNanos = System.nanoTime()
+            val warmUpReq = buildString {
+                append("HEAD ").append(path).append(" HTTP/1.1\r\n")
+                append("Host: ").append(hostHeader).append("\r\n")
+                append("User-Agent: Mozilla/5.0\r\n")
+                append("Connection: keep-alive\r\n\r\n")
+            }
+            output.write(warmUpReq.toByteArray(Charsets.US_ASCII))
+            output.flush()
+
+            val firstResp = readHttpResponseHeaders(input)
+            val coldMs = ((System.nanoTime() - warmUpStartNanos) / 1_000_000L).coerceAtLeast(1L)
+            if (firstResp.statusCode !in 200..399) {
+                VoidRayLogger.w(TAG, "Real ping '${profile.name}': HTTP ${firstResp.statusCode}")
+                return PingResult(profile.id, -1L, false, "HTTP ${firstResp.statusCode}")
+            }
+
+            // Step 4: Timed 2nd HEAD on the exact same keep-alive connection -> true 1-RTT delay
+            val finalMs = if (!firstResp.connectionClose) {
+                runCatching {
+                    val probeStartNanos = System.nanoTime()
+                    val probeReq = buildString {
+                        append("HEAD ").append(path).append(" HTTP/1.1\r\n")
+                        append("Host: ").append(hostHeader).append("\r\n")
+                        append("User-Agent: Mozilla/5.0\r\n")
+                        append("Connection: close\r\n\r\n")
+                    }
+                    output.write(probeReq.toByteArray(Charsets.US_ASCII))
+                    output.flush()
+
+                    val secondResp = readHttpResponseHeaders(input)
+                    if (secondResp.statusCode in 200..399) {
+                        ((System.nanoTime() - probeStartNanos) / 1_000_000L).coerceAtLeast(1L)
+                    } else {
+                        coldMs
+                    }
+                }.getOrDefault(coldMs)
+            } else {
+                coldMs
+            }
+
+            VoidRayLogger.i(TAG, "Real ping '${profile.name}': ${finalMs}ms (warm RTT, cold=${coldMs}ms, HTTP ${firstResp.statusCode})")
+            PingResult(
+                profileId = profile.id,
+                latencyMs = finalMs,
+                isReachable = true,
+            )
         } catch (t: Throwable) {
             VoidRayLogger.w(TAG, "Real ping '${profile.name}' failed: ${t.javaClass.simpleName}: ${t.message}")
             PingResult(
@@ -233,8 +317,59 @@ class SingBoxRealDelayTester(
                 errorMessage = t.message ?: "Timeout",
             )
         } finally {
-            runCatching { connection?.disconnect() }
-                .onFailure { VoidRayLogger.w(TAG, "disconnect warning", it) }
+            runCatching { activeSocket?.close() }
+                .onFailure { VoidRayLogger.w(TAG, "activeSocket close warning", it) }
+            if (tunnelSocket !== activeSocket) {
+                runCatching { tunnelSocket?.close() }
+                    .onFailure { VoidRayLogger.w(TAG, "tunnelSocket close warning", it) }
+            }
+        }
+    }
+
+    private data class HttpHeaderResponse(
+        val statusCode: Int,
+        val connectionClose: Boolean,
+    )
+
+    private fun readHttpResponseHeaders(input: InputStream): HttpHeaderResponse {
+        val statusLine = readAsciiLine(input)
+            ?: throw IllegalStateException("Unexpected EOF reading HTTP status line")
+        val parts = statusLine.split(' ')
+        val statusCode = parts.getOrNull(1)?.toIntOrNull()
+            ?: throw IllegalStateException("Malformed HTTP status line: $statusLine")
+
+        var connectionClose = false
+        while (true) {
+            val line = readAsciiLine(input) ?: break
+            if (line.isEmpty()) break
+            if (line.startsWith("connection:", ignoreCase = true) &&
+                line.contains("close", ignoreCase = true)
+            ) {
+                connectionClose = true
+            }
+        }
+        return HttpHeaderResponse(statusCode = statusCode, connectionClose = connectionClose)
+    }
+
+    private fun readAsciiLine(input: InputStream): String? {
+        val sb = StringBuilder(64)
+        var prev = -1
+        while (true) {
+            val b = input.read()
+            if (b == -1) {
+                return if (sb.isEmpty()) null else sb.toString()
+            }
+            if (b == '\n'.code) {
+                if (prev == '\r'.code && sb.isNotEmpty()) {
+                    sb.setLength(sb.length - 1)
+                }
+                return sb.toString()
+            }
+            sb.append(b.toChar())
+            prev = b
+            if (sb.length > 8192) {
+                throw IllegalStateException("HTTP header line exceeded limit")
+            }
         }
     }
 
@@ -285,7 +420,7 @@ class SingBoxRealDelayTester(
 
     private companion object {
         const val TAG = "SingBoxRealPing"
-        const val MAX_CONCURRENT_TESTS = 6
+        const val MAX_CONCURRENT_TESTS = 3
         const val DEFAULT_REAL_PING_URL = "https://www.gstatic.com/generate_204"
     }
 }
