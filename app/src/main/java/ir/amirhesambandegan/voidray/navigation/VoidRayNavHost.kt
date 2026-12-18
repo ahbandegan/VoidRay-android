@@ -21,19 +21,35 @@ import androidx.navigation3.ui.NavDisplay
 import ir.amirhesambandegan.voidray.ui.screens.HomeScreen
 import ir.amirhesambandegan.voidray.ui.screens.ProfilesScreen
 import ir.amirhesambandegan.voidray.ui.screens.SettingsScreen
+import ir.amirhesambandegan.voidray.ui.screens.StatisticsScreen
 import ir.amirhesambandegan.voidray.ui.theme.VoidRayMotion
 
 /**
  * Root Navigation 3 scaffold hosting the three top-level screens (`Home`, `Profiles`, `Settings`)
- * with StarRay Dark System directional transitions, state preservation, and ViewModel scoping.
+ * and child detail destinations (`Statistics`) with StarRay Dark System directional transitions,
+ * state preservation, and ViewModel scoping.
  */
 @Composable
 fun VoidRayNavHost(
     modifier: Modifier = Modifier,
     navigator: VoidRayNavigator = rememberVoidRayNavigator(),
-    homeContent: @Composable (VoidRayNavigator) -> Unit = { HomeScreen() },
-    profilesContent: @Composable (VoidRayNavigator) -> Unit = { ProfilesScreen() },
-    settingsContent: @Composable (VoidRayNavigator) -> Unit = { SettingsScreen() },
+    homeContent: @Composable (VoidRayNavigator) -> Unit = { nav ->
+        HomeScreen(
+            onNavigateToProfiles = { nav.selectTab(TopLevelTab.PROFILES) },
+            onNavigateToStatistics = { nav.navigateTo(VoidRayRoute.Statistics) },
+        )
+    },
+    profilesContent: @Composable (VoidRayNavigator) -> Unit = {
+        ProfilesScreen()
+    },
+    settingsContent: @Composable (VoidRayNavigator) -> Unit = {
+        SettingsScreen()
+    },
+    statisticsContent: @Composable (VoidRayNavigator) -> Unit = { nav ->
+        StatisticsScreen(
+            onNavigateBack = { nav.navigateBack() },
+        )
+    },
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -79,6 +95,9 @@ fun VoidRayNavHost(
                     }
                     entry<VoidRayRoute.Settings>(clazzContentKey = { it.routeKey }) {
                         settingsContent(navigator)
+                    }
+                    entry<VoidRayRoute.Statistics>(clazzContentKey = { it.routeKey }) {
+                        statisticsContent(navigator)
                     }
                 },
             )

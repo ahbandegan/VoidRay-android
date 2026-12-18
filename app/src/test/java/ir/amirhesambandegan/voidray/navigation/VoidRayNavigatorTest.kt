@@ -51,4 +51,19 @@ class VoidRayNavigatorTest {
         assertEquals(TopLevelTab.PROFILES, TopLevelTab.fromRouteKey(VoidRayRoute.Profiles.KEY))
         assertEquals(TopLevelTab.SETTINGS, TopLevelTab.fromRoute(VoidRayRoute.Settings))
     }
+
+    @Test
+    fun `navigating to Statistics pushes child destination and hides bottom bar until popped`() {
+        val backStack = NavBackStack<NavKey>(VoidRayRoute.Home)
+        val navigator = VoidRayNavigator(backStack)
+
+        navigator.navigateTo(VoidRayRoute.Statistics)
+        assertEquals(VoidRayRoute.Statistics, navigator.currentDestination)
+        assertFalse(navigator.isTopLevelDestination)
+        assertEquals(TopLevelTab.HOME, navigator.currentTab)
+
+        assertTrue(navigator.navigateBack())
+        assertEquals(VoidRayRoute.Home, navigator.currentDestination)
+        assertTrue(navigator.isTopLevelDestination)
+    }
 }

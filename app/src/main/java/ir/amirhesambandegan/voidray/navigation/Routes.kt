@@ -2,18 +2,17 @@ package ir.amirhesambandegan.voidray.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
 /**
  * Type-safe Navigation 3 routes for VoidRay.
- * Add new child detail routes here (implementing [VoidRayRoute]) as you build out sub-screens.
  */
 @Serializable
 sealed interface VoidRayRoute : NavKey {
@@ -37,10 +36,16 @@ sealed interface VoidRayRoute : NavKey {
         const val KEY = "settings"
         override val routeKey: String = KEY
     }
+
+    @Serializable
+    data object Statistics : VoidRayRoute {
+        const val KEY = "statistics"
+        override val routeKey: String = KEY
+    }
 }
 
 /**
- * Top-level destinations rendered in the persistent bottom navigation bar.
+ * Top-level destinations rendered in the persistent 3-item bottom navigation bar.
  * Order determines the directional slide transition when switching tabs.
  */
 enum class TopLevelTab(
@@ -61,8 +66,8 @@ enum class TopLevelTab(
         order = 1,
         route = VoidRayRoute.Profiles,
         label = "Profiles",
-        selectedIcon = Icons.Rounded.Layers,
-        unselectedIcon = Icons.Outlined.Layers,
+        selectedIcon = Icons.Rounded.VpnKey,
+        unselectedIcon = Icons.Outlined.VpnKey,
     ),
     SETTINGS(
         order = 2,

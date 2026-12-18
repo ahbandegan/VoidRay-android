@@ -65,7 +65,7 @@ fun VoidRayBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = VoidRayTheme.spacing.pageMargin, vertical = 8.dp),
+                    .padding(horizontal = VoidRayTheme.spacing.pageMargin, vertical = VoidRayTheme.spacing.gutterSm),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
