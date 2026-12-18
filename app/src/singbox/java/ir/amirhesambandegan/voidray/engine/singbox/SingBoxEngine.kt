@@ -235,6 +235,7 @@ class SingBoxEngine(
         statusConnectJob = null
 
         runCatching { statusClient?.disconnect() }
+            .onFailure { VoidRayLogger.w(TAG, "statusClient.disconnect() warning", it) }
         statusClient = null
 
         // Stop sing-box service FIRST before closing Android TUN file descriptor
@@ -246,10 +247,12 @@ class SingBoxEngine(
         commandServer = null
 
         runCatching { platformInterface?.shutdown() }
+            .onFailure { VoidRayLogger.w(TAG, "platformInterface.shutdown() warning", it) }
         platformInterface = null
 
         // Safe to close TUN FD now that native core has released it
         runCatching { activePlatformBridge?.closeTun() }
+            .onFailure { VoidRayLogger.w(TAG, "closeTun() warning", it) }
         activePlatformBridge = null
         activeConfig = null
         startedAtMs = 0L
@@ -266,7 +269,6 @@ class SingBoxEngine(
 
             val options = CommandClientOptions().apply {
                 addCommand(Libbox.CommandStatus)
-                addCommand(Libbox.CommandLog)
                 statusInterval = Constants.STATS_POLL_INTERVAL_MS
             }
 

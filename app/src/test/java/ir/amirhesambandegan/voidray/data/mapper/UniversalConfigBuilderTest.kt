@@ -53,6 +53,7 @@ class UniversalConfigBuilderTest {
         // TUN inbound checks
         val tun = root["inbounds"]!!.jsonArray.first().jsonObject
         assertEquals("tun", tun["type"]!!.jsonPrimitive.content)
+        assertEquals("gvisor", tun["stack"]!!.jsonPrimitive.content)
         assertEquals("1420", tun["mtu"]!!.jsonPrimitive.content)
         val addresses = tun["address"]!!.jsonArray.map { it.jsonPrimitive.content }
         assertEquals(2, addresses.size) // IPv4 + IPv6

@@ -62,10 +62,15 @@ class UniversalConfigBuilder(
                 parsed.errorOrNull() ?: AppError.Parse("Cannot build sing-box config from profile"),
             )
 
-        val proxyOutboundObj = buildSingBoxOutbound(outbound)
-            ?: return AppResult.Failure(
-                AppError.Validation("Protocol ${outbound.protocol.displayName} is not supported by sing-box builder"),
-            )
+        val isWireGuard = outbound.protocol == ProxyProtocol.WIREGUARD
+        val proxyOutboundObj = if (isWireGuard) {
+            buildSingBoxWireGuardEndpoint(outbound, "proxy")
+        } else {
+            buildSingBoxOutbound(outbound)
+                ?: return AppResult.Failure(
+                    AppError.Validation("Protocol ${outbound.protocol.displayName} is not supported by sing-box builder"),
+                )
+        }
 
         val singBoxConfig = buildJsonObject {
             putJsonObject("log") {
@@ -77,8 +82,15 @@ class UniversalConfigBuilder(
             putJsonArray("inbounds") {
                 add(buildSingBoxTunInbound(settings, appPackageName))
             }
+            if (isWireGuard) {
+                putJsonArray("endpoints") {
+                    add(proxyOutboundObj)
+                }
+            }
             putJsonArray("outbounds") {
-                add(proxyOutboundObj)
+                if (!isWireGuard) {
+                    add(proxyOutboundObj)
+                }
                 addJsonObject {
                     put("type", "direct")
                     put("tag", "direct")
@@ -148,8 +160,11 @@ class UniversalConfigBuilder(
                 addJsonObject {
                     put("tag", "direct")
                     put("protocol", "freedom")
-                    putJsonObject("settings") {
-                        put("domainStrategy", "UseIP")
+                    putJsonObject("settings") {}
+                    putJsonObject("streamSettings") {
+                        putJsonObject("sockopt") {
+                            put("domainStrategy", "UseIP")
+                        }
                     }
                 }
                 addJsonObject {
@@ -190,6 +205,24 @@ class UniversalConfigBuilder(
                 add(buildSingBoxTunInbound(settings, appPackageName))
                 existingInbounds.forEach { add(it) }
             }
+        } else {
+            // Android VpnService excludes the app UID, which deadlocks sing-box's kernel "system" TCP stack;
+            // enforce userspace "gvisor" stack on TUN inbounds for reliable TCP + UDP forwarding.
+            mutable["inbounds"] = buildJsonArray {
+                existingInbounds.forEach { elem ->
+                    val obj = elem as? JsonObject
+                    if (obj?.get("type")?.jsonPrimitive?.contentOrNull == "tun") {
+                        val patchedTun = obj.toMutableMap()
+                        val stack = patchedTun["stack"]?.jsonPrimitive?.contentOrNull
+                        if (stack == null || stack.equals("system", ignoreCase = true) || stack.equals("mixed", ignoreCase = true)) {
+                            patchedTun["stack"] = JsonPrimitive("gvisor")
+                        }
+                        add(JsonObject(patchedTun))
+                    } else {
+                        add(elem)
+                    }
+                }
+            }
         }
 
         // Ensure auto_detect_interface is enabled on Android
@@ -209,7 +242,9 @@ class UniversalConfigBuilder(
         put("type", "tun")
         put("tag", "tun-in")
         put("mtu", settings.validatedMtu())
-        put("stack", "system")
+        // Userspace gVisor stack is required on Android VpnService so excluded app UID
+        // does not deadlock kernel TCP redirection ("system" / "mixed" stacks).
+        put("stack", "gvisor")
         put("auto_route", true)
         put("strict_route", true)
         putJsonArray("address") {
@@ -248,7 +283,8 @@ class UniversalConfigBuilder(
         putJsonArray("servers") {
             addJsonObject {
                 put("tag", "remote-dns")
-                put("type", "udp")
+                // TCP DNS over the proxy works even on proxies where UDP relay is disabled
+                put("type", "tcp")
                 put("server", primaryDns)
                 put("detour", "proxy")
             }
@@ -501,6 +537,20 @@ class UniversalConfigBuilder(
                 if (!o.host.isNullOrBlank()) {
                     putJsonArray("host") { add(o.host) }
                 }
+            }
+
+            TransportType.TCP -> if (o.headerType.equals("http", ignoreCase = true)) {
+                buildJsonObject {
+                    put("type", "http")
+                    put("path", o.path ?: "/")
+                    if (!o.host.isNullOrBlank()) {
+                        putJsonArray("host") {
+                            o.host.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
+                        }
+                    }
+                }
+            } else {
+                null
             }
 
             TransportType.QUIC -> buildJsonObject {
@@ -759,7 +809,14 @@ class UniversalConfigBuilder(
                     putJsonArray("peers") {
                         addJsonObject {
                             put("publicKey", o.wireguardPublicKey.orEmpty())
+                            if (!o.wireguardPresharedKey.isNullOrBlank()) {
+                                put("preSharedKey", o.wireguardPresharedKey)
+                            }
                             put("endpoint", "${o.server}:${o.port}")
+                            putJsonArray("allowedIPs") {
+                                add("0.0.0.0/0")
+                                add("::/0")
+                            }
                         }
                     }
                     if (o.wireguardReserved.isNotEmpty()) {
@@ -812,6 +869,26 @@ class UniversalConfigBuilder(
         }
 
         when (o.transport) {
+            TransportType.TCP -> if (o.headerType.equals("http", ignoreCase = true)) {
+                putJsonObject("rawSettings") {
+                    putJsonObject("header") {
+                        put("type", "http")
+                        putJsonObject("request") {
+                            put("version", "1.1")
+                            put("method", "GET")
+                            putJsonArray("path") { add(o.path ?: "/") }
+                            if (!o.host.isNullOrBlank()) {
+                                putJsonObject("headers") {
+                                    putJsonArray("Host") {
+                                        o.host.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             TransportType.WS -> {
                 putJsonObject("wsSettings") {
                     put("path", o.path ?: "/")
@@ -846,6 +923,201 @@ class UniversalConfigBuilder(
             }
 
             else -> Unit
+        }
+    }
+
+    /**
+     * Generates a lightweight TUN-less sing-box 1.14 JSON config for measuring real proxy latency
+     * across one or more profiles via dedicated local `mixed` HTTP/SOCKS5 loopback ports.
+     */
+    fun buildSingBoxPingJson(
+        targets: List<Pair<ServerProfile, Int>>,
+        settings: AppSettings,
+    ): Pair<String, Map<String, Int>> {
+        val inbounds = mutableListOf<JsonObject>()
+        val outbounds = mutableListOf<JsonObject>()
+        val endpoints = mutableListOf<JsonObject>()
+        val rules = mutableListOf<JsonObject>()
+        val activePorts = LinkedHashMap<String, Int>()
+
+        targets.forEachIndexed { idx, (profile, listenPort) ->
+            val inboundTag = "ping-in-$idx"
+            val outboundTag = "ping-out-$idx"
+
+            val extracted = extractSingBoxNodeForPing(profile, outboundTag) ?: return@forEachIndexed
+            if (extracted.isEndpoint) {
+                endpoints.add(extracted.node)
+            } else {
+                outbounds.add(extracted.node)
+            }
+
+            inbounds.add(
+                buildJsonObject {
+                    put("type", "mixed")
+                    put("tag", inboundTag)
+                    put("listen", "127.0.0.1")
+                    put("listen_port", listenPort)
+                },
+            )
+            rules.add(
+                buildJsonObject {
+                    putJsonArray("inbound") { add(inboundTag) }
+                    put("outbound", outboundTag)
+                },
+            )
+            activePorts[profile.id] = listenPort
+        }
+
+        outbounds.add(
+            buildJsonObject {
+                put("type", "direct")
+                put("tag", "direct")
+            },
+        )
+
+        val pingConfig = buildJsonObject {
+            putJsonObject("log") {
+                put("disabled", true)
+                put("level", "error")
+            }
+            putJsonObject("dns") {
+                putJsonArray("servers") {
+                    addJsonObject {
+                        put("tag", "local-dns")
+                        put("type", "local")
+                    }
+                }
+                put("final", "local-dns")
+                put("strategy", if (settings.ipv6Enabled) "prefer_ipv4" else "ipv4_only")
+            }
+            put("inbounds", JsonArray(inbounds))
+            put("outbounds", JsonArray(outbounds))
+            if (endpoints.isNotEmpty()) {
+                put("endpoints", JsonArray(endpoints))
+            }
+            putJsonObject("route") {
+                put("default_domain_resolver", "local-dns")
+                put("auto_detect_interface", true)
+                put("final", "direct")
+                put("rules", JsonArray(rules))
+            }
+        }
+
+        return json.encodeToString(JsonObject.serializer(), pingConfig) to activePorts
+    }
+
+    /**
+     * Generates a lightweight TUN-less Xray JSON config for native `libXray` real-delay ping.
+     */
+    fun buildXrayPingJson(
+        profile: ServerProfile,
+        settings: AppSettings,
+    ): AppResult<String> {
+        val raw = profile.rawConfig.trim()
+        if (raw.startsWith("{")) {
+            return runCatching {
+                val root = json.parseToJsonElement(raw).jsonObject.toMutableMap()
+                root["inbounds"] = JsonArray(emptyList())
+                AppResult.Success(json.encodeToString(JsonObject.serializer(), JsonObject(root)))
+            }.getOrElse {
+                AppResult.Failure(AppError.Parse("Invalid Xray JSON for ping: ${it.message}", it))
+            }
+        }
+
+        val uriSource = profile.rawUri?.takeIf { it.isNotBlank() } ?: raw
+        val parsed = shareLinkParser.parse(uriSource)
+        val outbound = parsed.getOrNull()
+            ?: return AppResult.Failure(parsed.errorOrNull() ?: AppError.Parse("Cannot parse profile for ping"))
+
+        val proxyOutboundObj = buildXrayOutbound(outbound)
+            ?: return AppResult.Failure(AppError.Validation("Unsupported protocol ${outbound.protocol.displayName} in Xray"))
+
+        val pingConfig = buildJsonObject {
+            putJsonObject("log") { put("loglevel", "none") }
+            put("dns", buildXrayDns(settings))
+            putJsonArray("inbounds") {}
+            putJsonArray("outbounds") {
+                add(proxyOutboundObj)
+                addJsonObject {
+                    put("tag", "direct")
+                    put("protocol", "freedom")
+                }
+            }
+        }
+        return AppResult.Success(json.encodeToString(JsonObject.serializer(), pingConfig))
+    }
+
+    private data class ExtractedSingBoxNode(
+        val node: JsonObject,
+        val isEndpoint: Boolean,
+    )
+
+    private fun extractSingBoxNodeForPing(
+        profile: ServerProfile,
+        tag: String,
+    ): ExtractedSingBoxNode? {
+        val raw = profile.rawConfig.trim()
+        if (raw.startsWith("{")) {
+            val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+            val nonProxyTypes = setOf("direct", "block", "freedom", "blackhole", "dns", "selector", "urltest")
+            val proxyObj = (root["outbounds"] as? JsonArray)
+                ?.mapNotNull { it as? JsonObject }
+                ?.firstOrNull { obj ->
+                    val t = obj["type"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                    !t.isNullOrBlank() && t !in nonProxyTypes
+                }
+            if (proxyObj != null) {
+                val retagged = JsonObject(proxyObj.toMutableMap().apply { put("tag", JsonPrimitive(tag)) })
+                return ExtractedSingBoxNode(retagged, isEndpoint = false)
+            }
+            val endpointObj = (root["endpoints"] as? JsonArray)
+                ?.mapNotNull { it as? JsonObject }
+                ?.firstOrNull()
+            if (endpointObj != null) {
+                val retagged = JsonObject(endpointObj.toMutableMap().apply { put("tag", JsonPrimitive(tag)) })
+                return ExtractedSingBoxNode(retagged, isEndpoint = true)
+            }
+            return null
+        }
+
+        val uriSource = profile.rawUri?.takeIf { it.isNotBlank() } ?: raw
+        val outbound = shareLinkParser.parse(uriSource).getOrNull() ?: return null
+
+        if (outbound.protocol == ProxyProtocol.WIREGUARD) {
+            return ExtractedSingBoxNode(buildSingBoxWireGuardEndpoint(outbound, tag), isEndpoint = true)
+        }
+
+        val built = buildSingBoxOutbound(outbound) ?: return null
+        val retagged = JsonObject(built.toMutableMap().apply { put("tag", JsonPrimitive(tag)) })
+        return ExtractedSingBoxNode(retagged, isEndpoint = false)
+    }
+
+    private fun buildSingBoxWireGuardEndpoint(outbound: ProxyOutbound, tag: String): JsonObject {
+        return buildJsonObject {
+            put("type", "wireguard")
+            put("tag", tag)
+            putJsonArray("address") {
+                val addrs = outbound.wireguardLocalAddress.ifEmpty { listOf("172.16.0.2/32") }
+                addrs.forEach { add(it) }
+            }
+            put("private_key", outbound.wireguardPrivateKey.orEmpty())
+            putJsonArray("peers") {
+                addJsonObject {
+                    put("address", outbound.server)
+                    put("port", outbound.port)
+                    put("public_key", outbound.wireguardPublicKey.orEmpty())
+                    if (!outbound.wireguardPresharedKey.isNullOrBlank()) {
+                        put("pre_shared_key", outbound.wireguardPresharedKey)
+                    }
+                    putJsonArray("allowed_ips") {
+                        add("0.0.0.0/0")
+                        add("::/0")
+                    }
+                    if (outbound.wireguardReserved.isNotEmpty()) {
+                        putJsonArray("reserved") { outbound.wireguardReserved.forEach { add(it) } }
+                    }
+                }
+            }
         }
     }
 

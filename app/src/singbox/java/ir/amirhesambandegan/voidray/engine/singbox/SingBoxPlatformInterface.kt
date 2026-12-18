@@ -38,7 +38,10 @@ import ir.amirhesambandegan.voidray.engine.api.VpnPlatformBridge
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InterfaceAddress
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Complete Android [PlatformInterface] implementation for libbox 1.14.0.
@@ -429,30 +432,139 @@ class SingBoxPlatformInterface(
         return list
     }
 
+    private fun findPhysicalNetwork(): Network? {
+        activePhysicalNetwork?.let { return it }
+        val cm = connectivityManager
+        val active = cm.activeNetwork
+        if (active != null) {
+            val caps = cm.getNetworkCapabilities(active)
+            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                return active
+            }
+        }
+        @Suppress("DEPRECATION")
+        val all = runCatching { cm.allNetworks }.getOrDefault(emptyArray())
+        return all.firstOrNull { net ->
+            val caps = cm.getNetworkCapabilities(net)
+            caps != null &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }
+    }
+
     private inner class AndroidLocalDnsTransport : LocalDNSTransport {
-        override fun raw(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        // Use lookup() instead of rawQuery() because rawQuery fails or returns empty
+        // on cellular networks / Private DNS setups on many Android 14+ devices.
+        override fun raw(): Boolean = false
 
         override fun exchange(ctx: ExchangeContext, message: ByteArray) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 ctx.errorCode(2)
                 return
             }
-            val network = activePhysicalNetwork ?: connectivityManager.activeNetwork
+            val network = findPhysicalNetwork()
             val signal = CancellationSignal()
-            ctx.onCancel { signal.cancel() }
+            val latch = CountDownLatch(1)
+            val completed = AtomicBoolean(false)
+
+            ctx.onCancel {
+                signal.cancel()
+                latch.countDown()
+            }
 
             DnsResolver.getInstance().rawQuery(
                 network,
                 message,
-                DnsResolver.FLAG_NO_CACHE_STORE,
+                DnsResolver.FLAG_EMPTY,
                 dnsExecutor,
                 signal,
                 object : DnsResolver.Callback<ByteArray> {
                     override fun onAnswer(answer: ByteArray, rcode: Int) {
-                        ctx.rawSuccess(answer)
+                        if (completed.compareAndSet(false, true)) {
+                            ctx.rawSuccess(answer)
+                            latch.countDown()
+                        }
                     }
 
                     override fun onError(error: DnsResolver.DnsException) {
+                        if (completed.compareAndSet(false, true)) {
+                            val cause = error.cause
+                            if (cause is ErrnoException) {
+                                ctx.errnoCode(cause.errno)
+                            } else {
+                                ctx.errorCode(error.code)
+                            }
+                            latch.countDown()
+                        }
+                    }
+                },
+            )
+
+            if (!latch.await(DNS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                signal.cancel()
+                if (completed.compareAndSet(false, true)) {
+                    ctx.errorCode(2)
+                }
+            }
+        }
+
+        override fun lookup(ctx: ExchangeContext, network: String, domain: String) {
+            val underlying = findPhysicalNetwork()
+
+            fun formatAddresses(addrs: List<InetAddress>): String {
+                return addrs
+                    .filter { addr ->
+                        when (network) {
+                            "ip4" -> addr !is Inet6Address
+                            "ip6" -> addr is Inet6Address
+                            else -> true
+                        }
+                    }
+                    .mapNotNull { it.hostAddress?.substringBefore('%') }
+                    .distinct()
+                    .joinToString("\n")
+            }
+
+            fun resolveSyncFallback(): String? {
+                return runCatching {
+                    val list = if (underlying != null) {
+                        underlying.getAllByName(domain).toList()
+                    } else {
+                        InetAddress.getAllByName(domain).toList()
+                    }
+                    formatAddresses(list)
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+            }
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                val fallback = resolveSyncFallback()
+                if (fallback != null) ctx.success(fallback) else ctx.errorCode(2)
+                return
+            }
+
+            val signal = CancellationSignal()
+            val latch = CountDownLatch(1)
+            val completed = AtomicBoolean(false)
+
+            ctx.onCancel {
+                signal.cancel()
+                latch.countDown()
+            }
+
+            val callback = object : DnsResolver.Callback<List<InetAddress>> {
+                override fun onAnswer(answer: List<InetAddress>, rcode: Int) {
+                    if (!completed.compareAndSet(false, true)) return
+                    val result = formatAddresses(answer).ifBlank { resolveSyncFallback().orEmpty() }
+                    ctx.success(result)
+                    latch.countDown()
+                }
+
+                override fun onError(error: DnsResolver.DnsException) {
+                    if (!completed.compareAndSet(false, true)) return
+                    val fallback = resolveSyncFallback()
+                    if (fallback != null) {
+                        ctx.success(fallback)
+                    } else {
                         val cause = error.cause
                         if (cause is ErrnoException) {
                             ctx.errnoCode(cause.errno)
@@ -460,41 +572,7 @@ class SingBoxPlatformInterface(
                             ctx.errorCode(error.code)
                         }
                     }
-                },
-            )
-        }
-
-        override fun lookup(ctx: ExchangeContext, network: String, domain: String) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                ctx.errorCode(2)
-                return
-            }
-            val underlying = activePhysicalNetwork ?: connectivityManager.activeNetwork
-            val signal = CancellationSignal()
-            ctx.onCancel { signal.cancel() }
-
-            val callback = object : DnsResolver.Callback<List<InetAddress>> {
-                override fun onAnswer(answer: List<InetAddress>, rcode: Int) {
-                    val result = answer
-                        .filter { addr ->
-                            when (network) {
-                                "ip4" -> addr !is Inet6Address
-                                "ip6" -> addr is Inet6Address
-                                else -> true
-                            }
-                        }
-                        .mapNotNull { it.hostAddress }
-                        .joinToString("\n")
-                    ctx.success(result)
-                }
-
-                override fun onError(error: DnsResolver.DnsException) {
-                    val cause = error.cause
-                    if (cause is ErrnoException) {
-                        ctx.errnoCode(cause.errno)
-                    } else {
-                        ctx.errorCode(error.code)
-                    }
+                    latch.countDown()
                 }
             }
 
@@ -503,7 +581,7 @@ class SingBoxPlatformInterface(
                     underlying,
                     domain,
                     DnsResolver.TYPE_A,
-                    DnsResolver.FLAG_NO_CACHE_STORE,
+                    DnsResolver.FLAG_EMPTY,
                     dnsExecutor,
                     signal,
                     callback,
@@ -513,7 +591,7 @@ class SingBoxPlatformInterface(
                     underlying,
                     domain,
                     DnsResolver.TYPE_AAAA,
-                    DnsResolver.FLAG_NO_CACHE_STORE,
+                    DnsResolver.FLAG_EMPTY,
                     dnsExecutor,
                     signal,
                     callback,
@@ -522,11 +600,21 @@ class SingBoxPlatformInterface(
                 else -> DnsResolver.getInstance().query(
                     underlying,
                     domain,
-                    DnsResolver.FLAG_NO_CACHE_STORE,
+                    DnsResolver.FLAG_EMPTY,
                     dnsExecutor,
                     signal,
                     callback,
                 )
+            }
+
+            // libbox LocalDNSTransport.lookup is synchronous: block until callback completes
+            // before returning so ExchangeContext holds the resolved IP addresses.
+            if (!latch.await(DNS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                signal.cancel()
+                if (completed.compareAndSet(false, true)) {
+                    val fallback = resolveSyncFallback()
+                    if (fallback != null) ctx.success(fallback) else ctx.errorCode(2)
+                }
             }
         }
     }
@@ -548,5 +636,6 @@ class SingBoxPlatformInterface(
 
     companion object {
         private const val TAG = "SingBoxPlatform"
+        private const val DNS_TIMEOUT_SECONDS = 5L
     }
 }
