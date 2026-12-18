@@ -5,6 +5,7 @@ import ir.amirhesambandegan.voidray.core.common.map
 import ir.amirhesambandegan.voidray.core.util.VoidRayLogger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import libXray.DialerController
 import libXray.LibXray
 import libXray.ProcessFinder
@@ -22,6 +24,17 @@ data class XrayResetConnectionsStats(
     val closed: Long,
     val kept: Long,
     val canceled: Long,
+)
+
+data class XrayPingBatchItem(
+    val xrayJson: String,
+    val outboundTag: String = "proxy",
+)
+
+data class XrayPingBatchResult(
+    val success: Boolean,
+    val delayMs: Long,
+    val error: String? = null,
 )
 
 /**
@@ -66,17 +79,18 @@ class XrayBridge(
 
     fun resetDns() {
         runCatching { LibXray.resetDNS() }
+            .onFailure { VoidRayLogger.w(TAG, "resetDNS warning", it) }
     }
 
     fun runXray(xrayJson: String): AppResult<Unit> {
         val payload = buildJsonObject {
             put("xrayJson", xrayJson)
         }
-        return invokeRaw(METHOD_RUN_XRAY, payload).map { Unit }
+        return invokeRaw(METHOD_RUN_XRAY, payload).map { }
     }
 
     fun stopXray(): AppResult<Unit> {
-        return invokeRaw(METHOD_STOP_XRAY, null).map { Unit }
+        return invokeRaw(METHOD_STOP_XRAY, null).map { }
     }
 
     fun getXrayState(): AppResult<Boolean> {
@@ -95,7 +109,7 @@ class XrayBridge(
         val payload = buildJsonObject {
             put("xrayJson", xrayJson)
         }
-        return invokeRaw(METHOD_TEST_XRAY, payload).map { Unit }
+        return invokeRaw(METHOD_TEST_XRAY, payload).map { }
     }
 
     fun resetConnections(): AppResult<XrayResetConnectionsStats> {
@@ -132,6 +146,44 @@ class XrayBridge(
         }
         return invokeRaw(METHOD_DECODE_SUBSCRIPTION, payload).map { data ->
             data?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+        }
+    }
+
+    fun pingBatch(
+        items: List<XrayPingBatchItem>,
+        url: String,
+        timeoutSeconds: Int = 5,
+        warm: Boolean = false,
+    ): AppResult<List<XrayPingBatchResult>> {
+        val payload = buildJsonObject {
+            put("timeout", timeoutSeconds.coerceIn(2, 15))
+            put("url", url)
+            put("warm", warm)
+            putJsonArray("configs") {
+                items.forEach { item ->
+                    addJsonObject {
+                        put("xrayJson", item.xrayJson)
+                        put("outboundTag", item.outboundTag)
+                    }
+                }
+            }
+        }
+        return invokeRaw(METHOD_PING_BATCH, payload).map { data ->
+            val resultsArray = data?.get("results")?.jsonArray
+                ?: data?.get("items")?.jsonArray
+                ?: return@map emptyList()
+
+            resultsArray.map { element ->
+                val obj = element.jsonObject
+                val ok = obj["success"]?.jsonPrimitive?.booleanOrNull ?: false
+                val delay = obj["delay"]?.jsonPrimitive?.longOrNull ?: -1L
+                val err = obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                XrayPingBatchResult(
+                    success = ok && delay > 0L,
+                    delayMs = if (ok && delay > 0L) delay else -1L,
+                    error = err,
+                )
+            }
         }
     }
 
@@ -186,5 +238,6 @@ class XrayBridge(
         private const val METHOD_CONVERT_JSON_TO_LINKS = "convertXrayJsonToShareLinks"
         private const val METHOD_DECODE_SUBSCRIPTION = "decodeSubscriptionText"
         private const val METHOD_GET_FREE_PORTS = "getFreePorts"
+        private const val METHOD_PING_BATCH = "pingBatch"
     }
 }

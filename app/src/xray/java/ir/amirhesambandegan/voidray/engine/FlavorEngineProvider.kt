@@ -1,12 +1,15 @@
 package ir.amirhesambandegan.voidray.engine
 
+import android.content.Context
 import ir.amirhesambandegan.voidray.data.mapper.UniversalConfigBuilder
 import ir.amirhesambandegan.voidray.domain.model.VpnEngineType
 import ir.amirhesambandegan.voidray.engine.api.EngineProvider
+import ir.amirhesambandegan.voidray.engine.api.RealDelayTester
 import ir.amirhesambandegan.voidray.engine.api.VpnEngine
 import ir.amirhesambandegan.voidray.engine.xray.XrayBridge
 import ir.amirhesambandegan.voidray.engine.xray.XrayConfigMapper
 import ir.amirhesambandegan.voidray.engine.xray.XrayEngine
+import ir.amirhesambandegan.voidray.engine.xray.XrayRealDelayTester
 
 /**
  * Xray product flavor binding for [EngineProvider].
@@ -29,5 +32,9 @@ class FlavorEngineProvider(
 
     override fun getNativeVersion(): String {
         return bridge.xrayVersion().getOrNull()?.takeIf { it.isNotBlank() } ?: "libXray-v3"
+    }
+
+    override fun createRealDelayTester(context: Context): RealDelayTester {
+        return XrayRealDelayTester(configBuilder, bridge)
     }
 }

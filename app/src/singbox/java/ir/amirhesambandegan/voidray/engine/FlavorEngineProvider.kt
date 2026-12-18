@@ -1,12 +1,15 @@
 package ir.amirhesambandegan.voidray.engine
 
+import android.content.Context
 import io.nekohasekai.libbox.Libbox
 import ir.amirhesambandegan.voidray.data.mapper.UniversalConfigBuilder
 import ir.amirhesambandegan.voidray.domain.model.VpnEngineType
 import ir.amirhesambandegan.voidray.engine.api.EngineProvider
+import ir.amirhesambandegan.voidray.engine.api.RealDelayTester
 import ir.amirhesambandegan.voidray.engine.api.VpnEngine
 import ir.amirhesambandegan.voidray.engine.singbox.SingBoxConfigMapper
 import ir.amirhesambandegan.voidray.engine.singbox.SingBoxEngine
+import ir.amirhesambandegan.voidray.engine.singbox.SingBoxRealDelayTester
 
 /**
  * Sing-box product flavor binding for [EngineProvider].
@@ -24,5 +27,9 @@ class FlavorEngineProvider(
 
     override fun getNativeVersion(): String {
         return runCatching { Libbox.version() }.getOrDefault("1.14.0")
+    }
+
+    override fun createRealDelayTester(context: Context): RealDelayTester {
+        return SingBoxRealDelayTester(context.applicationContext, configBuilder)
     }
 }

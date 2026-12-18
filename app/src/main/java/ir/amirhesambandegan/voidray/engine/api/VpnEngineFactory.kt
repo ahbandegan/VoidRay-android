@@ -1,5 +1,6 @@
 package ir.amirhesambandegan.voidray.engine.api
 
+import android.content.Context
 import ir.amirhesambandegan.voidray.core.common.AppError
 import ir.amirhesambandegan.voidray.core.common.AppResult
 import ir.amirhesambandegan.voidray.domain.model.VpnEngineType
@@ -12,6 +13,7 @@ interface EngineProvider {
     val supportedEngineType: VpnEngineType
     fun createEngine(): VpnEngine
     fun getNativeVersion(): String
+    fun createRealDelayTester(context: Context): RealDelayTester? = null
 }
 
 class VpnEngineFactory(
@@ -21,6 +23,9 @@ class VpnEngineFactory(
         get() = flavorProvider.supportedEngineType
 
     fun createForActiveFlavor(): VpnEngine = flavorProvider.createEngine()
+
+    fun createRealDelayTester(context: Context): RealDelayTester? =
+        flavorProvider.createRealDelayTester(context)
 
     fun create(requestedType: VpnEngineType): AppResult<VpnEngine> {
         if (requestedType != flavorProvider.supportedEngineType) {

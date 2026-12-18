@@ -10,6 +10,8 @@ import ir.amirhesambandegan.voidray.domain.repository.SettingsRepository
 import ir.amirhesambandegan.voidray.domain.repository.SubscriptionRepository
 import ir.amirhesambandegan.voidray.domain.repository.TrafficHistoryRepository
 import ir.amirhesambandegan.voidray.domain.repository.VpnRepository
+import ir.amirhesambandegan.voidray.engine.api.VpnEngineFactory
+import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
 val repositoryModule = module {
@@ -36,12 +38,15 @@ val repositoryModule = module {
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
     single<TrafficHistoryRepository> { TrafficHistoryRepositoryImpl(get()) }
     single<VpnRepository> {
+        val factory: VpnEngineFactory = get()
         VpnRepositoryImpl(
             stateHolder = get(),
             serviceController = get(),
             profileRepository = get(),
-            engineFactory = get(),
+            engineFactory = factory,
             latencyTester = get(),
+            settingsRepository = get(),
+            realDelayTester = factory.createRealDelayTester(androidContext()),
         )
     }
 }

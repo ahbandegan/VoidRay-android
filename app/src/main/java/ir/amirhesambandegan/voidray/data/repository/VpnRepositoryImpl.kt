@@ -2,15 +2,20 @@ package ir.amirhesambandegan.voidray.data.repository
 
 import ir.amirhesambandegan.voidray.core.common.AppError
 import ir.amirhesambandegan.voidray.core.common.AppResult
+import ir.amirhesambandegan.voidray.core.common.Constants
 import ir.amirhesambandegan.voidray.core.util.VoidRayLogEntry
 import ir.amirhesambandegan.voidray.core.util.VoidRayLogger
 import ir.amirhesambandegan.voidray.data.remote.ping.LatencyTester
+import ir.amirhesambandegan.voidray.domain.model.AppSettings
 import ir.amirhesambandegan.voidray.domain.model.PingResult
+import ir.amirhesambandegan.voidray.domain.model.ServerProfile
 import ir.amirhesambandegan.voidray.domain.model.VpnConnectionState
 import ir.amirhesambandegan.voidray.domain.model.VpnEngineType
 import ir.amirhesambandegan.voidray.domain.model.VpnStatistics
 import ir.amirhesambandegan.voidray.domain.repository.ProfileRepository
+import ir.amirhesambandegan.voidray.domain.repository.SettingsRepository
 import ir.amirhesambandegan.voidray.domain.repository.VpnRepository
+import ir.amirhesambandegan.voidray.engine.api.RealDelayTester
 import ir.amirhesambandegan.voidray.engine.api.VpnEngineFactory
 import ir.amirhesambandegan.voidray.services.VpnServiceController
 import ir.amirhesambandegan.voidray.services.VpnStateHolder
@@ -22,6 +27,8 @@ class VpnRepositoryImpl(
     private val profileRepository: ProfileRepository,
     private val engineFactory: VpnEngineFactory,
     private val latencyTester: LatencyTester,
+    private val settingsRepository: SettingsRepository? = null,
+    private val realDelayTester: RealDelayTester? = null,
 ) : VpnRepository {
 
     override val connectionState: StateFlow<VpnConnectionState> = stateHolder.connectionState
@@ -84,26 +91,50 @@ class VpnRepositoryImpl(
     override suspend fun pingProfile(profileId: String): AppResult<PingResult> {
         val profile = profileRepository.getProfileById(profileId)
             ?: return AppResult.Failure(AppError.Validation("Profile not found"))
-        val result = latencyTester.measureTcpLatency(profile)
+        val settings = settingsRepository?.getSettings() ?: AppSettings()
+        val testUrl = settings.pingTestUrl.ifBlank { Constants.DEFAULT_PING_URL }
+        val result = realDelayTester?.measureRealDelay(
+            profile = profile,
+            settings = settings,
+            testUrl = testUrl,
+            timeoutMs = REAL_PING_TIMEOUT_MS,
+        ) ?: latencyTester.measureTcpLatency(profile)
         profileRepository.updateLatency(profile.id, result.latencyMs)
         return AppResult.Success(result)
     }
 
     override suspend fun pingAllProfiles(): AppResult<List<PingResult>> {
-        val profiles = profileRepository.getAllProfiles()
-        if (profiles.isEmpty()) {
+        val allProfiles = profileRepository.getAllProfiles()
+        val connectable = allProfiles.filterNot(::isInfoBannerProfile)
+        if (connectable.isEmpty()) {
             return AppResult.Success(emptyList())
         }
-        val results = latencyTester.measureAll(profiles)
+        val settings = settingsRepository?.getSettings() ?: AppSettings()
+        val testUrl = settings.pingTestUrl.ifBlank { Constants.DEFAULT_PING_URL }
+        val results = realDelayTester?.measureAllRealDelays(
+            profiles = connectable,
+            settings = settings,
+            testUrl = testUrl,
+            timeoutMs = REAL_PING_TIMEOUT_MS,
+        ) ?: latencyTester.measureAll(connectable)
         for (result in results) {
             profileRepository.updateLatency(result.profileId, result.latencyMs)
         }
         return AppResult.Success(results)
     }
 
+    private fun isInfoBannerProfile(profile: ServerProfile): Boolean {
+        val host = profile.serverAddress.trim()
+        return host in setOf("1.1.1.1", "127.0.0.1", "0.0.0.0", "localhost") || profile.serverPort <= 0
+    }
+
     override fun getEngineVersion(): String = engineFactory.getActiveEngineVersion()
 
     override fun clearLogs() {
         VoidRayLogger.clear()
+    }
+
+    private companion object {
+        const val REAL_PING_TIMEOUT_MS = 5_000
     }
 }
