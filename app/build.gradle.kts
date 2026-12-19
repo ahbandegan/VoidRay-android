@@ -47,6 +47,23 @@ android {
         buildConfig = true
     }
 
+    // Compress native Go libraries (.so) inside APKs to dramatically cut APK download size
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    // Generate lightweight per-ABI APKs (arm64-v8a / armeabi-v7a) alongside a universal fallback
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
+        }
+    }
+
     flavorDimensions += "engine"
 
     productFlavors {

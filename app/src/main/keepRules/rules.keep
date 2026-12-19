@@ -15,10 +15,21 @@
 
 # Room 3 database, DAOs, and entities
 -keep class * extends androidx.room3.RoomDatabase { *; }
+-keep class * extends androidx.room3.RoomDatabase$Callback { *; }
 -keep @androidx.room3.Entity class * { *; }
 -keep @androidx.room3.Dao interface * { *; }
 -keep @androidx.room3.Dao abstract class * { *; }
 -keep class ir.amirhesambandegan.voidray.data.local.database.** { *; }
+
+# Room 2 + WorkManager + App Startup (pulled in by Jetpack Glance)
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.work.** { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * implements androidx.startup.Initializer { *; }
+-keep class androidx.glance.** { *; }
 
 # Kotlinx Serialization & Navigation 3 serializable routes
 -keepattributes *Annotation*, InnerClasses
