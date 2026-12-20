@@ -4,6 +4,9 @@
 *.ap_
 *.aab
 
+# Large native core binaries (fetched separately for the xray flavor)
+app/libs/*.aar
+
 # Files for the ART/Dalvik VM
 *.dex
 
