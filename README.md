@@ -33,3 +33,11 @@ The **`singbox`** flavor resolves its native core automatically via Gradle and n
 ./gradlew assembleSingboxRelease
 ./gradlew assembleXrayRelease
 ```
+
+## Repository Access
+
+This repository is **public read-only** for transparency, auditing, and building from source. Push and write access are locked to the repository owner; you are free to clone, build, or fork the project under the MIT License.
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
