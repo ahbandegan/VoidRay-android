@@ -377,13 +377,39 @@ private fun CentralPowerButton(
         vpnState is VpnConnectionState.Reconnecting ||
         vpnState is VpnConnectionState.Disconnecting
 
+    val successColor = VoidRayTheme.colors.success
+    val successHighlight = VoidRayTheme.colors.onSuccessContainer
+
     val iconTint by animateColorAsState(
         targetValue = when {
-            isConnected || isTransitioning -> MaterialTheme.colorScheme.primary
+            isConnected -> successColor
+            isTransitioning -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = VoidRayMotion.stateChangeSpec(),
         label = "powerIconTint",
+    )
+
+    val labelColor by animateColorAsState(
+        targetValue = if (isConnected) {
+            successColor
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = VoidRayMotion.stateChangeSpec(),
+        label = "powerLabelColor",
+    )
+
+    val ringStartColor by animateColorAsState(
+        targetValue = if (isConnected) successHighlight else MaterialTheme.colorScheme.primary,
+        animationSpec = VoidRayMotion.stateChangeSpec(),
+        label = "powerRingStart",
+    )
+
+    val ringEndColor by animateColorAsState(
+        targetValue = if (isConnected) successColor else MaterialTheme.colorScheme.secondary,
+        animationSpec = VoidRayMotion.stateChangeSpec(),
+        label = "powerRingEnd",
     )
 
     val innerColor by animateColorAsState(
@@ -407,10 +433,7 @@ private fun CentralPowerButton(
     }
 
     val ringBrush = Brush.linearGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.secondary,
-        ),
+        colors = listOf(ringStartColor, ringEndColor),
         start = Offset(0f, 0f),
         end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
     )
@@ -455,7 +478,7 @@ private fun CentralPowerButton(
             Text(
                 text = actionLabel,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = labelColor,
             )
         }
     }

@@ -19,6 +19,9 @@ import ir.amirhesambandegan.voidray.domain.usecase.TestProfileLatencyUseCase
 import ir.amirhesambandegan.voidray.domain.usecase.UpdateProfileUseCase
 import ir.amirhesambandegan.voidray.services.VpnConfigFileImporter
 import ir.amirhesambandegan.voidray.ui.components.UiFormatters
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -26,9 +29,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.Locale
 
 enum class ProfileSortMode(val label: String) {
@@ -79,6 +85,8 @@ class ProfilesViewModel(
     private val _exportedConfig = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 2)
     val exportedConfig: SharedFlow<Pair<String, String>> = _exportedConfig.asSharedFlow()
 
+    private var hasAutoUpdatedSubs = false
+
     val uiState: StateFlow<ProfilesUiState> = combine(
         combine(
             getProfiles.observeAll(),
@@ -109,7 +117,7 @@ class ProfilesViewModel(
             else -> base.profiles.filter { it.subscriptionId == effectiveSubId }
         }
 
-        val (notices, connectable) = scopedBySub.partition { UiFormatters.isInfoNoticeProfile(it) }
+        val [notices, connectable] = scopedBySub.partition { UiFormatters.isInfoNoticeProfile(it) }
         val normalizedQuery = UiFormatters.normalizeForMatch(base.searchQuery.trim())
 
         val filtered = if (normalizedQuery.isEmpty()) {
@@ -117,8 +125,8 @@ class ProfilesViewModel(
         } else {
             connectable.filter { p ->
                 UiFormatters.normalizeForMatch(p.name).contains(normalizedQuery) ||
-                    p.serverAddress.lowercase(Locale.US).contains(normalizedQuery) ||
-                    p.protocol.displayName.lowercase(Locale.US).contains(normalizedQuery)
+                        p.serverAddress.lowercase(Locale.US).contains(normalizedQuery) ||
+                        p.protocol.displayName.lowercase(Locale.US).contains(normalizedQuery)
             }
         }
 
@@ -145,6 +153,15 @@ class ProfilesViewModel(
             testingProfileIds = busy.testingProfileIds,
             refreshingSubscriptionIds = busy.refreshingSubscriptionIds,
         )
+    }.onEach { state ->
+        if (!hasAutoUpdatedSubs && state.profiles.isNotEmpty() && state.subscriptions.isNotEmpty()) {
+            hasAutoUpdatedSubs = true
+            updateProfiles(
+                subscriptions = state.subscriptions,
+                maxConcurrency = 2,
+                silent = true,
+            )
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfilesUiState())
 
     fun onSearchQueryChange(query: String) {
@@ -252,7 +269,8 @@ class ProfilesViewModel(
             fileImporter.importFromUri(uri)
                 .onSuccess { result ->
                     val count = result.importedProfiles.size
-                    val label = if (count == 1) "1 profile imported from file" else "$count profiles imported from file"
+                    val label =
+                        if (count == 1) "1 profile imported from file" else "$count profiles imported from file"
                     _message.emit(label)
                 }
                 .onFailure { error ->
@@ -267,6 +285,62 @@ class ProfilesViewModel(
             updateProfileUseCase(profile)
                 .onSuccess { _message.emit("Profile updated") }
                 .onFailure { error -> _message.emit(error.message) }
+        }
+    }
+
+    fun updateProfiles(
+        subscriptions: List<Subscription>,
+        maxConcurrency: Int = 2,
+        silent: Boolean = false,
+    ) {
+        val targetIds = subscriptions
+            .asSequence()
+            .map { it.id }
+            .distinct()
+            .filterNot { it in _refreshingSubscriptionIds.value }
+            .toList()
+
+        if (targetIds.isEmpty()) return
+
+        viewModelScope.launch {
+            _refreshingSubscriptionIds.update { it + targetIds }
+
+            var successCount = 0
+            var totalProfiles = 0
+            val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+
+            coroutineScope {
+                targetIds.map { subId ->
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                subscriptionUseCase.refresh(subId)
+                                    .onSuccess { result ->
+                                        successCount++
+                                        totalProfiles += result.importedProfiles.size
+                                    }
+                                    .onFailure { error ->
+                                        VoidRayLogger.w(TAG, "Subscription '$subId' refresh failed: ${error.message}")
+                                    }
+                            } finally {
+                                _refreshingSubscriptionIds.update { it - subId }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            val failedCount = targetIds.size - successCount
+            val summary = when {
+                failedCount == 0 -> "Updated $successCount subscription(s) ($totalProfiles profiles)"
+                successCount == 0 -> "Failed to update ${targetIds.size} subscription(s)"
+                else -> "Updated $successCount/${targetIds.size} subscriptions ($totalProfiles profiles)"
+            }
+
+            VoidRayLogger.i(TAG, summary)
+            if (!silent) {
+                _message.emit(summary)
+            }
         }
     }
 
@@ -309,16 +383,25 @@ class ProfilesViewModel(
             )
                 .onSuccess { sub ->
                     if (sub.profileCount > 0) {
-                        VoidRayLogger.i(TAG, "Subscription '${sub.name}' synced ${sub.profileCount} profile(s)")
+                        VoidRayLogger.i(
+                            TAG,
+                            "Subscription '${sub.name}' synced ${sub.profileCount} profile(s)"
+                        )
                         _message.emit("Subscription '${sub.name}' synced (${sub.profileCount} profiles)")
                     } else {
                         subscriptionUseCase.refresh(sub.id)
                             .onSuccess { result ->
-                                VoidRayLogger.i(TAG, "Subscription '${sub.name}' synced ${result.importedProfiles.size} profile(s)")
+                                VoidRayLogger.i(
+                                    TAG,
+                                    "Subscription '${sub.name}' synced ${result.importedProfiles.size} profile(s)"
+                                )
                                 _message.emit("Subscription '${sub.name}' synced (${result.importedProfiles.size} profiles)")
                             }
                             .onFailure { refreshError ->
-                                VoidRayLogger.w(TAG, "Subscription '${sub.name}' refresh failed: ${refreshError.message}")
+                                VoidRayLogger.w(
+                                    TAG,
+                                    "Subscription '${sub.name}' refresh failed: ${refreshError.message}"
+                                )
                                 _message.emit("Saved subscription, sync failed: ${refreshError.message}")
                             }
                     }
@@ -337,7 +420,10 @@ class ProfilesViewModel(
             _refreshingSubscriptionIds.update { it + subscriptionId }
             subscriptionUseCase.refresh(subscriptionId)
                 .onSuccess { result ->
-                    VoidRayLogger.i(TAG, "Refreshed subscription: ${result.importedProfiles.size} profile(s)")
+                    VoidRayLogger.i(
+                        TAG,
+                        "Refreshed subscription: ${result.importedProfiles.size} profile(s)"
+                    )
                     _message.emit("Synced ${result.importedProfiles.size} profiles")
                 }
                 .onFailure { error ->
@@ -370,11 +456,7 @@ class ProfilesViewModel(
         val hasUserInfo = !parsed.rawUserInfo.isNullOrBlank()
         val hasPath = !parsed.rawPath.isNullOrBlank() && parsed.rawPath != "/"
         val hasQuery = !parsed.rawQuery.isNullOrBlank()
-        return if (lower.startsWith("http://") && hasUserInfo && !hasPath && !hasQuery) {
-            false
-        } else {
-            !parsed.host.isNullOrBlank()
-        }
+        return !(lower.startsWith("http://") && hasUserInfo && !hasPath && !hasQuery) && !parsed.host.isNullOrBlank()
     }
 
     private fun inferSubscriptionNameFromUrl(url: String): String {

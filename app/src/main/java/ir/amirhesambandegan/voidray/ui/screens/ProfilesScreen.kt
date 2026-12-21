@@ -3,6 +3,7 @@ package ir.amirhesambandegan.voidray.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,15 +28,18 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
@@ -109,10 +113,12 @@ fun ProfilesScreen(
     val context = LocalContext.current
 
     var showImportUrlDialog by remember { mutableStateOf(false) }
+    var showActionsMenu by remember { mutableStateOf(false) }
     var showAddSubDialog by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<ServerProfile?>(null) }
     var deletingProfile by remember { mutableStateOf<ServerProfile?>(null) }
     var deletingSubscription by remember { mutableStateOf<Subscription?>(null) }
+    val scrollState = rememberLazyListState()
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -140,7 +146,7 @@ fun ProfilesScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
     ) {
         // Top Header
         Row(
@@ -168,50 +174,164 @@ fun ProfilesScreen(
                 )
             }
 
-            if (uiState.isBusy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else if (uiState.totalConnectableCount > 0) {
-                Surface(
-                    onClick = viewModel::pingAllProfiles,
-                    enabled = !uiState.isTestingAll,
-                    shape = VoidRayTheme.shapes.pill,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            Box {
+                IconButton(onClick = { showActionsMenu = !showActionsMenu }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                }
+                DropdownMenu(
+                    expanded = showActionsMenu,
+                    onDismissRequest = {
+                        showActionsMenu = false
+                    },
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (uiState.isTestingAll) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
+                    DropdownMenuItem(
+                        onClick = {
+                            viewModel.pingAllProfiles()
+                            Toast.makeText(context, "Ping Subscriptions", Toast.LENGTH_SHORT).show()
+                            showActionsMenu = false
+                        },
+                        text = {
+                            Text(
+                                text = if (uiState.isTestingAll) "Testing..." else "Ping All",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
-                        } else {
+                        },
+                        leadingIcon = {
+                            if (uiState.isTestingAll) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.NetworkCheck,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    )
+                    DropdownMenuItem(
+                        onClick = {
+                            val clipText = readClipboardText(context)
+                            if (clipText.isNullOrBlank()) {
+                                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT)
+                                    .show()
+                            } else {
+                                viewModel.importSmart(clipText)
+                            }
+                            showActionsMenu = false
+                        },
+                        text = {
+                            Text(
+                                text = "Clipboard",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.NetworkCheck,
+                                imageVector = Icons.Rounded.ContentPaste,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
-                        Text(
-                            text = if (uiState.isTestingAll) "Testing..." else "Ping All",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    )
+                    DropdownMenuItem(
+                        onClick = {
+                            showImportUrlDialog = true
+                            showActionsMenu = false
+                        },
+                        text = {
+                            Text(
+                                text = "Import URL",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    )
+                    DropdownMenuItem(
+                        onClick = {
+                            filePickerLauncher.launch(arrayOf("*/*"))
+                            showActionsMenu = false
+                        },
+                        text = {
+                            Text(
+                                text = "Import File",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    )
+                    DropdownMenuItem(
+                        onClick = {
+                            showAddSubDialog = true
+                            showActionsMenu = false
+                        },
+                        text = {
+                            Text(
+                                text = "Add Sub",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    )
+                    DropdownMenuItem(
+                        onClick = {
+                            viewModel.updateProfiles(uiState.subscriptions)
+                            Toast.makeText(context, "Updating Subscriptions", Toast.LENGTH_SHORT).show()
+                            showActionsMenu = false
+                        },
+                        text = {
+                            Text(
+                                text = "Update Subscriptions",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Update,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    )
                 }
             }
         }
 
         LazyColumn(
+            state = scrollState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = VoidRayTheme.spacing.pageMargin,
@@ -220,54 +340,8 @@ fun ProfilesScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(VoidRayTheme.spacing.gutterMd),
         ) {
-            // Quick Import Actions (4-column equal-height grid)
-            item(key = "quick_actions") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(VoidRayTheme.spacing.gutterSm),
-                ) {
-                    QuickActionTile(
-                        icon = Icons.Rounded.ContentPaste,
-                        label = "Clipboard",
-                        onClick = {
-                            val clipText = readClipboardText(context)
-                            if (clipText.isNullOrBlank()) {
-                                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                            } else {
-                                viewModel.importSmart(clipText)
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                    QuickActionTile(
-                        icon = Icons.Rounded.Link,
-                        label = "Import URL",
-                        onClick = { showImportUrlDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                    QuickActionTile(
-                        icon = Icons.Rounded.UploadFile,
-                        label = "Import File",
-                        onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                    QuickActionTile(
-                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        label = "Add Sub",
-                        onClick = { showAddSubDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
-                }
+            item(key = "top_anchor") {
+                Spacer(Modifier.height(VoidRayTheme.spacing.gutterSm))
             }
 
             // Active Subscription Banners (with Quota Progress Bar)
@@ -281,7 +355,8 @@ fun ProfilesScreen(
                         isSelectedFilter = uiState.selectedSubscriptionId == sub.id,
                         isRefreshing = sub.id in uiState.refreshingSubscriptionIds,
                         onClick = {
-                            val next = if (uiState.selectedSubscriptionId == sub.id) null else sub.id
+                            val next =
+                                if (uiState.selectedSubscriptionId == sub.id) null else sub.id
                             viewModel.selectSubscriptionFilter(next)
                         },
                         onRefresh = { viewModel.refreshSubscription(sub.id) },
@@ -687,7 +762,10 @@ private fun QuickActionTile(
                 .fillMaxSize()
                 .padding(horizontal = 6.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(VoidRayTheme.spacing.gutterXs, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(
+                VoidRayTheme.spacing.gutterXs,
+                Alignment.CenterVertically
+            ),
         ) {
             Icon(
                 imageVector = icon,
@@ -716,7 +794,8 @@ private fun SubscriptionBannerCard(
     onRefresh: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val countLabel = if (subscription.profileCount == 1) "1 config" else "${subscription.profileCount} configs"
+    val countLabel =
+        if (subscription.profileCount == 1) "1 config" else "${subscription.profileCount} configs"
     val used = subscription.usedBytes
     val total = subscription.totalBytes
     val remaining = subscription.remainingBytes
@@ -843,7 +922,11 @@ private fun SubscriptionBannerCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${UiFormatters.formatBytes(used)} / ${UiFormatters.formatBytes(total)}",
+                            text = "${UiFormatters.formatBytes(used)} / ${
+                                UiFormatters.formatBytes(
+                                    total
+                                )
+                            }",
                             style = VoidRayTheme.mono.monoSm,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -1017,9 +1100,18 @@ private fun CompactProfileCard(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Test Ping", style = MaterialTheme.typography.bodyMedium) },
+                                text = {
+                                    Text(
+                                        "Test Ping",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Rounded.NetworkCheck,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -1027,9 +1119,18 @@ private fun CompactProfileCard(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Copy Config", style = MaterialTheme.typography.bodyMedium) },
+                                text = {
+                                    Text(
+                                        "Copy Config",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -1037,9 +1138,18 @@ private fun CompactProfileCard(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Edit", style = MaterialTheme.typography.bodyMedium) },
+                                text = {
+                                    Text(
+                                        "Edit",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Rounded.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -1323,7 +1433,8 @@ private fun EditProfileDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val parsedPort = portText.toIntOrNull()?.coerceIn(1, 65535) ?: profile.serverPort
+                    val parsedPort =
+                        portText.toIntOrNull()?.coerceIn(1, 65535) ?: profile.serverPort
                     onSave(
                         profile.copy(
                             name = name.trim().ifBlank { profile.name },
